@@ -18,6 +18,32 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261130-06 (compatibility 1.8): a diagnostics report that is safe to post
+
+Needs: nothing (`git pull`). `site.yaml` and the ledger don't change.
+
+Added:
+- **`tools/Get-LabDiagnostics.ps1`**, run on MGMT (or a workstation with
+  `MIDCOAST_LAB_SITE` set), writes a report to paste into a public issue: versions (release,
+  `git describe`, PowerShell, Terraform and its providers, Packer, git, powershell-yaml,
+  CERT), `Test-LabInventory` findings, the ledger as roles, slots, sequences and states
+  (VMIDs as offsets), and with `-LastRun` or `-Log <file name>` the tail of a run log. The
+  site's own values from `site.yaml` become placeholders (`<site>`, `<domain>`,
+  `<admin-1>`, `<pve-node>`, …), lab addresses `<subnet>.<host>`, other addresses `<ip>`,
+  VMIDs `<vmid+N>`; then any line that matches a secret pattern or the site's `deny.txt` is
+  dropped and counted, without showing the line or the pattern. Read-only, and it doesn't
+  touch the vault; `-Live` adds `Test-LabSite` findings, which needs the vault.
+- **A "Problem report" issue form** (`.github/ISSUE_TEMPLATE/`): release, failing script
+  and step, role and slot, what happened, and the report, with a check that the report
+  holds nothing private. Security problems are pointed to private reporting.
+- **README, "Reporting a problem"**: how to run it, and to describe problems in product
+  terms.
+
+Changed:
+- **The secret and deny-list patterns live in `Lab.Inventory`** (`Get-LabSecretPattern`,
+  `Get-LabDenyPattern`), so `Test-LabPublicTree.ps1` (the pre-push hook and CI) and the
+  report use the same rules. The hook finds the same things as before.
+
 ## LAB-261130-05 (compatibility 1.8): -PlanOnly plans a deployed lab
 
 Needs: nothing (`git pull`). `site.yaml` and the ledger don't change.

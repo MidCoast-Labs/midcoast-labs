@@ -1,0 +1,52 @@
+name: Problem report
+description: Something in the lab product doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Don't paste anything from your site by hand: errors and logs carry your site name, domain, people, addresses and host names. Run `pwsh ./tools/Get-LabDiagnostics.ps1 -LastRun -OutFile diag.txt` on MGMT, read the file, and paste it below (README, "Reporting a problem").
+
+        Security problems: don't open an issue; see SECURITY.md.
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: "`release` in inventory/lab.yaml, e.g. LAB-261130-06."
+      placeholder: LAB-<YYMMDD>-<NN>
+    validations:
+      required: true
+  - type: input
+    id: step
+    attributes:
+      label: Failing script and step
+      description: The script you ran, with its parameters, and the step that failed.
+      placeholder: "Invoke-LabDcRotation.ps1 -Stage Add: the FSMO move"
+    validations:
+      required: true
+  - type: input
+    id: role
+    attributes:
+      label: Role and slot
+      description: Which machine, in product terms.
+      placeholder: DC, slot B
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: In product terms (roles, slots, releases), not your site's names.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostics report
+      description: The output of tools/Get-LabDiagnostics.ps1.
+      render: text
+  - type: checkboxes
+    id: reviewed
+    attributes:
+      label: Before posting
+      options:
+        - label: I read the report and it holds nothing private (site name, domain, people, addresses, host names).
+          required: true

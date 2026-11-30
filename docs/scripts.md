@@ -21,6 +21,7 @@ The scripts' comment-based help is the source of this page; `./tools/New-LabScri
 | `setup/mgmt/Join-LabTailnet.ps1` | Puts the hand-built MGMT-00 on the site's tailnet the way every pipeline-built MGMT is (site.yaml tailscale.enabled), with the reusable key from the vault (runbook step 6). | elevated, PowerShell 7 |
 | `setup/proxmox/proxmox-setup.sh` | one-time Proxmox setup for a MidCoast Lab site. | node, root |
 | `setup/proxmox/proxmox-teardown.sh` | removes a MidCoast Lab site from Proxmox, so it can be built again from scratch. | node, root |
+| `tools/Get-LabDiagnostics.ps1` | Writes a diagnostics report that is safe to paste into a public issue: versions, inventory findings, the ledger's shape and a run log's tail, with the site's own values replaced by placeholders. | PowerShell 7 |
 | `tools/Install-LabGitHooks.ps1` | Installs the pre-push hook that runs Test-LabPublicTree.ps1 on every push from this clone of the product, with your site's deny list. | PowerShell 7 |
 | `tools/New-LabScriptReference.ps1` | Generates docs/scripts.md: every script in the repo, its parameters and switches, where it runs and when, from the scripts' own help. | PowerShell 7 |
 | `tools/Test-LabPublicTree.ps1` | Checks that a commit (or the commits about to be pushed) holds nothing that belongs to one site: no site files, no secrets, no private patterns. | PowerShell 7 |
@@ -571,7 +572,74 @@ bash proxmox-teardown.sh --vmid-base 3000 --dry-run  # shows the plan only
 
 ## Tools: maintaining the repo
 
-On the machine where you prepare releases (PowerShell 7 and git).
+On the machine where you prepare releases (PowerShell 7 and git); `Get-LabDiagnostics.ps1` on the active MGMT (or a workstation with `MIDCOAST_LAB_SITE` set), to report a problem.
+
+### `tools/Get-LabDiagnostics.ps1`
+
+Writes a diagnostics report that is safe to paste into a public issue: versions, inventory findings, the ledger's shape and a run log's tail, with the site's own values replaced by placeholders.
+
+Runs: PowerShell 7.
+
+Runs on the active MGMT (from C:\MidCoastLab\repo), or on a workstation
+with $env:MIDCOAST_LAB_SITE set. Read-only: it changes nothing, writes no
+transcript, and without -Live never touches the vault, so it never asks
+for the master password.
+
+It collects:
+  Versions   release and compatibility version (lab.yaml), git describe of
+             the checkout, PowerShell, terraform, packer, git, the Terraform
+             providers in terraform/.terraform.lock.hcl, powershell-yaml, and
+             CERT's version (read as text from its module; CERT isn't loaded)
+  Inventory  Test-LabInventory.ps1's findings: level, rule, message
+  Site       Test-LabSite.ps1's findings, only with -Live
+  Ledger     each instance's role, slot, sequence, state, origin, dc_mode,
+             clone_mode, build date and VMID offset; each template version's
+             family, sequence and state. No names, addresses or owners.
+  Run log    with -LastRun or -Log: the last -Tail lines of a transcript in
+             Logs\Orchestration, without its Username, RunAs User, Machine,
+             Host Application and Process ID lines
+
+Then, on every line:
+  1. The site's own values (site.yaml: site name and slug, AD domain and
+     its DN, NetBIOS name, tenant, administrators and their names, Proxmox
+     cluster, node, endpoint, bridge, storage, pool, role, tag and user, ISO
+     names, gateway, DNS forwarders, NTP, remote_desktop_from) and this
+     account's user name, domain and profile path become placeholders such
+     as <site>, <domain>, <admin-1>, <pve-node>. Product and Proxmox
+     defaults (local, local-lvm, vmbr0, vmbr1, pool.ntp.org, lab.yaml's
+     pool, role, tag and user) and product accounts (svc-labdeploy,
+     svc-domainjoin) stay as they are: they identify nobody.
+  2. Addresses in the lab subnet become <subnet>.<host> (.10 is still DC
+     slot A); the subnet itself <subnet>/<prefix>; any other IPv4 address
+     <ip>.
+  3. VMIDs, after vmid, VMID, "VM ", /qemu/ or /lxc/, become <vmid+N>.
+     Other numbers are left alone.
+  4. A line that matches a secret pattern (before or after redaction) or a
+     pattern in the site's deny.txt is dropped and counted. Neither the
+     line nor the pattern is printed. These are the same patterns, matched
+     the same way, as Test-LabPublicTree.ps1.
+
+The report starts with a header saying it is redacted and how many lines
+were dropped. Redaction only knows the values in site.yaml: read the
+report before posting it. A value it misses is what deny.txt is for.
+
+| Parameter | Required | Default | Meaning |
+|---|---|---|---|
+| `-OutFile <string>` |  |  | Write the report here (UTF-8) instead of to the console. |
+| `-LastRun` |  |  | Include the tail of the newest run log in Logs\Orchestration. |
+| `-Log <string>` |  |  | Include the tail of this run log: a file name in Logs\Orchestration (e.g. phase1-20261130-101500.txt), not a path. |
+| `-Tail <int>` |  | `200` | How many lines of the run log to include. |
+| `-Live` |  |  | Also run Test-LabSite.ps1 and include its findings. It reads the Proxmox token from the vault, so it may ask for the vault's master password; the token is never part of the report. |
+| `-SitePath <string>` |  |  | site.yaml. Default: the site folder's (site/site.yaml, the folder in $env:MIDCOAST_LAB_SITE, or the old inventory/site.yaml). |
+| `-LedgerPath <string>` |  |  | The ledger. Default: instances.yaml in the same site folder. |
+| `-DenyPath <string>` |  |  | The deny list. Default: deny.txt in the same site folder, if there is one. |
+| `-LogRoot <string>` |  |  | The folder of run logs. Default: Orchestration under lab.yaml's handover.logs_path (C:\ProgramData\MidCoastLab\Logs\Orchestration). |
+| `-CertPath <string>` |  |  | Where CERT is installed. Default: lab.yaml's handover.cert_path. |
+
+```powershell
+./tools/Get-LabDiagnostics.ps1 -LastRun -OutFile diag.txt
+./tools/Get-LabDiagnostics.ps1 -Log phase1-20261130-101500.txt -Tail 400 -Live -OutFile diag.txt
+```
 
 ### `tools/Install-LabGitHooks.ps1`
 
