@@ -197,17 +197,22 @@ a DC whose bootstrap failed, from the stage that failed. If every DC is
 already active (e.g. only the final validation failed), -Retry re-runs
 step 5 alone.
 
+On a deployed lab, -PlanOnly plans against the real ledger and reports
+'No changes' or lists the changes. If an apply would refuse the plan, it
+fails (non-zero exit). Run it after taking a release.
+
 Phases 2 and 3 are not implemented yet.
 
 | Parameter | Required | Default | Meaning |
 |---|---|---|---|
 | `-Phase <1 | 2 | 3>` | yes |  |  |
 | `-Retry` |  |  |  |
-| `-PlanOnly` |  |  | Show the Terraform plan and stop. |
+| `-PlanOnly` |  |  | Show the Terraform plan and stop; on a deployed lab, fail if an apply would refuse it. |
 
 ```powershell
 ./orchestration/Invoke-LabPhase.ps1 -Phase 1
 ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -Retry
+./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly
 ```
 
 ### `orchestration/Reset-LabLedger.ps1`

@@ -18,6 +18,24 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261130-05 (compatibility 1.8): -PlanOnly plans a deployed lab
+
+Needs: nothing (`git pull`). `site.yaml` and the ledger don't change.
+
+Changed:
+- **`Invoke-LabPhase.ps1 -Phase 1 -PlanOnly` now plans on a deployed lab.** When every DC
+  is already active it used to print "Phase 1 is already deployed" and stop without
+  running Terraform, so there was no supported way to check that Terraform still agrees
+  with the lab after taking a release. It now runs `terraform plan` against the real
+  ledger, read-only (the ledger isn't saved and no plan or state is kept), and prints
+  *No changes: Terraform agrees with the lab.*, or lists each change. If an apply would
+  refuse the plan (the same check Phase 1's apply runs: any delete, or an update that
+  drops a disk from an active machine), the run fails with a non-zero exit. An empty or
+  partly built lab plans as before, and `-Retry` without `-PlanOnly` is unchanged.
+- **Taking a release** (README, step 4, and the clone instructions): after
+  `Test-LabInventory.ps1`, run `./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly`;
+  it should say *No changes*. If it lists changes or fails, don't apply.
+
 ## LAB-261130-04 (compatibility 1.8): Terraform's state path is set through the local backend
 
 Needs: nothing (`git pull`; the next run's `init` configures the local backend at the same

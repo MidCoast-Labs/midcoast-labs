@@ -20,18 +20,24 @@
     already active (e.g. only the final validation failed), -Retry re-runs
     step 5 alone.
 
+    On a deployed lab, -PlanOnly plans against the real ledger and reports
+    'No changes' or lists the changes. If an apply would refuse the plan, it
+    fails (non-zero exit). Run it after taking a release.
+
     Phases 2 and 3 are not implemented yet.
 
 .EXAMPLE
     ./orchestration/Invoke-LabPhase.ps1 -Phase 1
 .EXAMPLE
     ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -Retry
+.EXAMPLE
+    ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [ValidateSet(1, 2, 3)] [int] $Phase,
     [switch] $Retry,
-    # Show the Terraform plan and stop.
+    # Show the Terraform plan and stop; on a deployed lab, fail if an apply would refuse it.
     [switch] $PlanOnly
 )
 
@@ -70,7 +76,26 @@ try {
         $token = Get-LabPveToken -Inventory $inv
         $missing = @($dcs | Where-Object state -eq 'active' | Where-Object { -not (Test-LabPveVm -Inventory $inv -Token $token -VmId ([int] $_.vmid)) } | ForEach-Object name)
         if ($missing.Count -gt 0) { throw "The ledger says $($missing -join ', ') is an active DC, but no such VM exists on Proxmox. The lab was torn down or the VM deleted by hand: reset the ledger with ./orchestration/Reset-LabLedger.ps1 (see the runbook, 'Starting over')." }
-        if (-not $Retry -or $PlanOnly) {
+        if ($PlanOnly) {
+            # Deployed lab: plan against the real ledger. Read-only: the ledger
+            # isn't saved (-NoSave above), plan keeps no state and deletes its plan file.
+            Write-Host "`n-- Terraform (plan only, against the deployed lab)" -ForegroundColor Cyan
+            Invoke-LabTerraform -Inventory $inv -Command init | Out-Host
+            $plan = Invoke-LabTerraform -Inventory $inv -Command plan -Json   # prints the plan
+            $changes = @($plan.resource_changes | Where-Object {
+                $a = @($_.change.actions); $a -notcontains 'no-op' -and $a -notcontains 'read' })
+            if ($changes.Count -eq 0) {
+                Write-Host 'No changes: Terraform agrees with the lab.' -ForegroundColor Green
+                return
+            }
+            $changes | ForEach-Object { Write-Host ("  {0}: {1}" -f $_.address, (@($_.change.actions) -join '+')) }
+            # The same check Phase 1's own apply runs (no -AllowDelete): any delete is a refusal.
+            try { Assert-LabSafePlan -Plan $plan }
+            catch { throw "$($changes.Count) change(s), and an apply would refuse this plan: $($_.Exception.Message)" }
+            Write-Host "$($changes.Count) change(s); an apply would accept them. Review them before running Phase 1 or a rotation." -ForegroundColor Yellow
+            return
+        }
+        if (-not $Retry) {
             Write-Host "Phase 1 is already deployed ($want active DCs). DC replacement is done by rotation, not by this phase. (-Retry re-runs the final DNS and validation step.)" -ForegroundColor Yellow
             return
         }

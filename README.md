@@ -79,8 +79,10 @@ taking the new files, sometimes rebuilding templates or replacing machines, and 
 a new major version a change to `site.yaml`. Take a release on the active MGMT by
 replacing everything except the site folder (`site/`) and your
 vault (or, in a clone, with `git fetch --tags` and `git merge` of the new release's tag); then run
-`Test-LabInventory.ps1`, which says if anything new is needed, and regenerate the site kit
-if you'll need the runbook again. `lab.yaml` shows the release you're on (`release`) and
+`Test-LabInventory.ps1`, which says if anything new is needed, then
+`./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly`, which should say *No changes*
+(if it lists changes or fails, don't apply; check the release's CHANGELOG entry or report
+it), and regenerate the site kit if you'll need the runbook again. `lab.yaml` shows the release you're on (`release`) and
 its compatibility number (`version`). Don't change `lab.yaml` or anything else outside
 your `site.yaml` and ledger for your own site: if something doesn't work for you, it's a
 product change, so send it back to the repo's owner and every site gets it.
@@ -266,7 +268,9 @@ of it. Either way:
   git switch -c my-site LAB-<YYMMDD>-<NN>
   pwsh ./tools/Install-LabGitHooks.ps1
   ```
-  Take a later release with `git fetch --tags` and `git merge LAB-<YYMMDD>-<NN>`. The
+  Take a later release with `git fetch --tags` and `git merge LAB-<YYMMDD>-<NN>`, then
+  run `Test-LabInventory.ps1` and `./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly`
+  (it should say *No changes*; if not, don't apply). The
   hook checks every push from this clone for site files, secrets and the private patterns
   in your `site/deny.txt` (one regular expression per line: your domain, addresses,
   account names), so nothing of your site reaches a public repo by mistake. If you'll send
