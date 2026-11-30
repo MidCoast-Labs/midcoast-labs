@@ -238,6 +238,7 @@ tools/
   New-LabScriptReference.ps1           regenerates docs/scripts.md from the scripts' own help
   Test-LabPublicTree.ps1               refuses site files, secrets and deny-list matches in commits
   Install-LabGitHooks.ps1              installs the pre-push hook that runs Test-LabPublicTree
+  Get-LabDiagnostics.ps1               on MGMT: a redacted report to paste into an issue ("Reporting a problem")
 CHANGELOG.md          releases (LAB-<YYMMDD>-<NN>, tags match) and the compatibility version
 docs/
   NEW-SITE.md         what to collect, and how to fill in site.yaml
@@ -247,6 +248,27 @@ docs/
   scripts.md          every script, its parameters and where it runs (generated)
   architecture.md, decisions.md   the design, and why
 ```
+
+## Reporting a problem
+
+Report problems as issues on this repo, with the **Problem report** form. Don't paste
+anything from your site by hand: errors and logs carry your site name, domain, people,
+addresses and host names. On the active MGMT, from `C:\MidCoastLab\repo`:
+
+```powershell
+pwsh ./tools/Get-LabDiagnostics.ps1 -LastRun -OutFile diag.txt     # add -Live for current site findings
+```
+
+It collects versions, the inventory findings, the ledger's roles, slots and states, and the
+tail of the latest run log, replaces your site's values (from `site.yaml`) with placeholders
+such as `<domain>` and `<subnet>.10`, and drops every line that still matches a secret
+pattern or your `deny.txt`. Redaction only knows what `site.yaml` holds: **read the file
+before you paste it**, and add a pattern to `deny.txt` for anything private it missed
+(`-Live` may ask for the vault's master password; the token never goes in the report).
+
+Describe the problem in the product's terms: the role and slot (DC, slot B), the release,
+the script and the step that failed. Security problems go through [SECURITY.md](SECURITY.md),
+not a public issue.
 
 ## Checklist: from nothing to your runbook
 

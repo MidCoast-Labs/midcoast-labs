@@ -72,13 +72,8 @@ function Invoke-Git {
 }
 
 # ── What to scan with ──────────────────────────────────────────────────────
-$secret = @(
-    'tskey-(auth|api|client)-[A-Za-z0-9]+'
-    'gh[pousr]_[A-Za-z0-9]{30,}'
-    'github_pat_[A-Za-z0-9_]{30,}'
-    '-----BEGIN [A-Z ]*PRIVATE KEY-----'
-    'PVEAPIToken=[^\s"''$<]+=[0-9a-f]{8}-[0-9a-f]{4}-'
-)
+Import-Module (Join-Path $repo 'platform/modules/Lab.Inventory/Lab.Inventory.psm1') -Force -DisableNameChecking
+$secret = @(Get-LabSecretPattern)
 $denyFiles = @()
 if ($DenyPath) {
     if (-not (Test-Path $DenyPath)) { throw "Deny list not found: $DenyPath" }
@@ -88,7 +83,7 @@ if ($UseSiteDenyList) {
     $siteDeny = if ($env:MIDCOAST_LAB_SITE) { Join-Path $env:MIDCOAST_LAB_SITE 'deny.txt' } else { Join-Path $repo 'site/deny.txt' }
     if (Test-Path $siteDeny) { $denyFiles += $siteDeny } else { Write-Host "No site deny list ($siteDeny); checking paths and secrets only." }
 }
-$deny = @(foreach ($f in $denyFiles) { Get-Content $f | Where-Object { $_ -and $_ -notmatch '^\s*#' } })
+$deny = @(Get-LabDenyPattern -Path $denyFiles)
 
 # ── Forbidden paths ────────────────────────────────────────────────────────
 function Get-LabPathHit([string] $Path) {

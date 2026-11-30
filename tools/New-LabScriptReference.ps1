@@ -39,7 +39,7 @@ $groups = @(
     @{ Dir = 'orchestration'; Title = 'Orchestration: the pipeline';      Runs = 'On the active MGMT, in PowerShell 7, from `C:\MidCoastLab\repo`. Every entry point validates the inventory and the live site first, writes a transcript to `C:\ProgramData\MidCoastLab\Logs\Orchestration`, and asks for the vault''s master password when the vault is locked.' }
     @{ Dir = 'setup';         Title = 'Setup: workstation and MGMT-00';    Runs = '`New-LabSiteKit.ps1` on your workstation (PowerShell 7 + powershell-yaml); the `setup/mgmt` scripts on MGMT-00, once each, in the order the runbook gives.' }
     @{ Dir = 'setup/proxmox'; Title = 'Setup: the Proxmox node';           Runs = 'On the lab''s Proxmox node, as root. Run the site kit''s copy of `proxmox-setup.sh` (it carries your values); `proxmox-teardown.sh` runs as it is.' }
-    @{ Dir = 'tools';         Title = 'Tools: maintaining the repo';       Runs = 'On the machine where you prepare releases (PowerShell 7 and git).' }
+    @{ Dir = 'tools';         Title = 'Tools: maintaining the repo';       Runs = 'On the machine where you prepare releases (PowerShell 7 and git); `Get-LabDiagnostics.ps1` on the active MGMT (or a workstation with `MIDCOAST_LAB_SITE` set), to report a problem.' }
     @{ Dir = 'platform';      Title = 'Platform: inside every guest';      Runs = 'Pushed into each guest by the orchestrator and run by the `MidCoastLab-Bootstrap` task as SYSTEM. Not run by hand, except `validate.ps1` (on a guest, elevated) and `tailscale/Enable-LabTailscaleWatchdog.ps1`.' }
     @{ Dir = 'packer';        Title = 'Packer: inside the template build'; Runs = 'Run by Packer inside the build VM (`Build-LabTemplate.ps1` starts Packer). Not run by hand.' }
 )

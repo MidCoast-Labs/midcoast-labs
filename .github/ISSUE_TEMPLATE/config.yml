@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/MidCoast-Labs/midcoast-labs/security/advisories/new
+    about: Report it privately (SECURITY.md), not in a public issue.

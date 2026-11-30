@@ -255,6 +255,33 @@ function Get-LabSiteFile {
     Join-Path (Get-LabSiteDirectory -RepoRoot $RepoRoot) $script:LabSiteFileNames[$Name]
 }
 
+# ── What must never leave a site ────────────────────────────────────────
+# Shared by tools/Test-LabPublicTree.ps1 (the pre-push hook and CI) and
+# tools/Get-LabDiagnostics.ps1, so both refuse the same lines. Matched with
+# PowerShell -match / Select-String: .NET regular expressions, case-insensitive.
+
+function Get-LabSecretPattern {
+    # Lines shaped like a secret: a Tailscale or GitHub key, a private key, a
+    # Proxmox token with its secret.
+    [CmdletBinding()]
+    param()
+    @(
+        'tskey-(auth|api|client)-[A-Za-z0-9]+'
+        'gh[pousr]_[A-Za-z0-9]{30,}'
+        'github_pat_[A-Za-z0-9_]{30,}'
+        '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+        'PVEAPIToken=[^\s"''$<]+=[0-9a-f]{8}-[0-9a-f]{4}-'
+    )
+}
+
+function Get-LabDenyPattern {
+    # A site's private deny list(s): one regular expression per line; blank
+    # lines and # comments are skipped. Returns the patterns, never prints them.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $Path)
+    @(foreach ($f in $Path) { Get-Content -Path $f -Encoding UTF8 | Where-Object { $_ -and $_ -notmatch '^\s*#' } })
+}
+
 function ConvertTo-LabYymmdd {
     [CmdletBinding()]
     param([Parameter(Mandatory)] $Date)
@@ -462,4 +489,4 @@ Export-ModuleMember -Function Get-LabInventory, ConvertTo-LabYymmdd, New-LabHost
     Get-LabPrefixLength, Get-LabRoleAddresses, Get-LabDnsClientServers, ConvertTo-LabSiteSlug, Get-LabInstances, Get-LabTemplateVersions, Get-LabActiveDCs,
     Get-LabTierOU, Get-LabOUTier, Get-LabComputerOUs, Get-LabGroupNames,
     ConvertTo-LabHostAddress, Resolve-LabInventory, Import-LabInventory,
-    Get-LabSiteDirectory, Get-LabSiteFile
+    Get-LabSiteDirectory, Get-LabSiteFile, Get-LabSecretPattern, Get-LabDenyPattern
