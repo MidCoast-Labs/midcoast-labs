@@ -15,7 +15,7 @@
 
 version: "1.8"                                   # CHANGED: 1.7 -> 1.8 (Tailscale per role: MGMT only)
                                                  # Compatibility number; changes rarely (see CHANGELOG.md).
-release: LAB-261130-00                           # ADDED: release name, LAB-<YYMMDD>-<NN>; every merged change gets a new one
+release: LAB-261130-01                           # ADDED: release name, LAB-<YYMMDD>-<NN>; every merged change gets a new one
 
 environment:
   name: MidCoast-Lab
@@ -287,6 +287,7 @@ servers:
 
     # ADDED: toolchain versions ("latest" resolves at install time; pin for repeatability)
     software_versions:
+      powershell: latest                         # ADDED (1.8): newest stable release with a win-x64 MSI; or pin one, e.g. "7.6.10"
       git: latest
       terraform: latest
       packer: latest

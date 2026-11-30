@@ -735,7 +735,7 @@ Every step is skipped when the tool is already present. Safe to re-run.
 
 | Parameter | Required | Default | Meaning |
 |---|---|---|---|
-| `-Versions <object>` |  | `@{ git = 'latest'; terraform = 'latest'; packer = 'latest'; vscode = 'latest'; keepassxc = 'latest' }` | Hashtable or object with git, terraform, packer, vscode, keepassxc, each "latest" or an exact version (inventory: MGMT software_versions). Git for Windows and KeePassXC pins are release TAGS, e.g. "v2.47.1.windows.1" and "2.7.9"; HashiCorp and VS Code pins are plain versions. |
+| `-Versions <object>` |  | `@{ powershell = 'latest'; git = 'latest'; terraform = 'latest'; packer = 'latest'; vscode = 'latest'; keepassxc = 'latest' }` | Hashtable or object with powershell, git, terraform, packer, vscode, keepassxc, each "latest" or an exact version (inventory: MGMT software_versions; a missing key means "latest"). PowerShell "latest" is the highest stable release with a Windows x64 MSI; a pinned one, e.g. "7.6.10", must have one. Git for Windows and KeePassXC pins are release TAGS, e.g. "v2.47.1.windows.1" and "2.7.9"; PowerShell, HashiCorp and VS Code pins are plain versions. |
 | `-Rsat <string[]>` |  | `@('standard')` | 'standard' (default): what the lab uses: AD DS/LDS, DNS, Group Policy, Server Manager. 'all': every RSAT tool Windows offers (3+ hours from Windows Update). Or capability names, e.g. 'Rsat.Dhcp.Tools~~~~0.0.1.0', alone or with 'standard'. |
 
 ### `platform/roles/mgmt.ps1`
