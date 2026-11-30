@@ -36,6 +36,47 @@ Changed:
   `Test-LabInventory.ps1`, run `./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly`;
   it should say *No changes*. If it lists changes or fails, don't apply.
 
+## LAB-261130-04 (compatibility 1.8): Terraform's state path is set through the local backend
+
+Needs: nothing (`git pull`; the next run's `init` configures the local backend at the same
+state file). If that `init` stops instead ("Backend configuration changed", or a migration
+offer because a stray `terraform/terraform.tfstate` exists), check `terraform.state.path`,
+move any stray `terraform/terraform.tfstate` aside, and run once in `terraform/`:
+`terraform init -reconfigure -backend-config=path=<terraform.state.path>`. The error from
+`Invoke-LabTerraform` says the same.
+
+Fixed:
+- **Every Terraform plan and apply warned `Deprecated flag: -state`** (issue #29).
+  `Invoke-LabTerraform` passed `-state=<terraform.state.path>` to `plan`, `apply` and
+  `output` because `terraform/` had no backend block, and a later Terraform release may
+  drop the flag. `terraform/versions.tf` now has an empty `backend "local" {}`, and
+  `Invoke-LabTerraform` passes the inventory path at `init` (`-backend-config=path=…`)
+  instead of `-state`. The state stays where it was, outside the repo, and its path still
+  comes from inventory.
+
+Changed:
+- **`init` doesn't reconfigure the backend by itself.** If `terraform.state.path` changes,
+  `init` stops instead of pointing at a new, empty state file; see
+  [docs/decisions.md](docs/decisions.md).
+
+## LAB-261130-03 (compatibility 1.8): DC rotation's first check after the FSMO move no longer looks like a failure
+
+Needs: nothing (`git pull`; the next `Invoke-LabDcRotation.ps1 -Stage Add` uses it).
+
+Changed:
+- **`Invoke-LabDcRotation.ps1 -Stage Add` shows its first validation after the FSMO move
+  as a probe** (issue #30). Right after the move, the DCs are often still locating the
+  old PDC emulator, so AD-003, FSMO-001, TIME-001 and LAPS-002 fail until DNS and the DC
+  locator settle. Those findings used to be printed in red as CRITICAL/HIGH before the
+  script said it expected them to settle, which read as if the rotation had broken
+  something. Now, if the first check isn't clean, it prints one grey line per DC
+  (`<computer> [<role>]: <status>, <n> finding(s)`), settles for 5 minutes as before and
+  checks again; the second check, in full and in its normal colours, is the verdict. If
+  the second check still isn't clean, the first check's findings are printed in full
+  after it, for comparison. A clean first check is the verdict, as before; any status
+  other than `Passed` (including `PassedWithWarnings`) still triggers the settle. The
+  pre-flight and Retire health checks print and decide exactly as before.
+
 ## LAB-261130-02 (compatibility 1.8): inventory validation requires MGMT's PowerShell version
 
 Needs: nothing (`git pull`). The shipped `lab.yaml` already has the key, and `site.yaml`
