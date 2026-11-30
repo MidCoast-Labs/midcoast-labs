@@ -18,6 +18,37 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261130-00 (compatibility 1.8): the product repo stands on its own
+
+Needs:
+- If you have a local untracked `terraform/.terraform.lock.hcl`, delete it before
+  merging.
+- Old-layout sites whose ledger was modified will get a modify/delete conflict on
+  `inventory/instances.yaml`. Keep yours (`git add inventory/instances.yaml`), or move
+  the ledger to `site/` (LAB-261128-00).
+
+This is the first release made directly in this repo rather than exported into it.
+
+Added:
+- **`terraform/.terraform.lock.hcl`**: the provider lock, bpg/proxmox 0.120.0, with
+  hashes for windows_amd64 (MGMT) and linux_amd64. `versions.tf` still allows `~> 0.95`;
+  the lock is what fixes the version. `terraform init` uses it as it is, and
+  `terraform init -upgrade` moves to a newer version deliberately.
+- **CI, `.github/workflows/public-tree.yml`**: runs `tools/Test-LabPublicTree.ps1` on the
+  whole tree (forbidden paths, secrets, `docs/scripts.md` current; no deny list) on every
+  PR and every push to `master`. It doesn't replace the pre-push hook
+  (`tools/Install-LabGitHooks.ps1`): by the time CI runs, the commits are public.
+
+Changed:
+- **`inventory/instances.yaml` is no longer in the product.** A site's ledger lives in
+  its site folder. The path is gitignored, and `Test-LabPublicTree` refuses it outright,
+  even empty. An old-layout site keeps its own tracked copy, and `Initialize-LabRepo.ps1`
+  still creates one for a new old-layout site.
+
+Removed:
+- **`tools/Export-LabRelease.ps1`**: releases are no longer exported into this repo
+  from a private copy. Older sections that mention it are history.
+
 ## LAB-261128-02 (compatibility 1.8): an ISO name with a space fails validation and pre-flight
 
 Needs: nothing for a lab that's already set up. For a site still being set up,

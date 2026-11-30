@@ -10,12 +10,12 @@
 # are in docs/decisions.md.
 #
 # This file is the DESIGN. Which machines exist right now (their build
-# dates, sequences and DC/MGMT slots) lives in inventory/instances.yaml, a ledger
-# the pipeline writes. Never hand-edit the ledger.
+# dates, sequences and DC/MGMT slots) lives in the site's ledger, instances.yaml in
+# the site folder, which the pipeline writes. Never hand-edit the ledger.
 
 version: "1.8"                                   # CHANGED: 1.7 -> 1.8 (Tailscale per role: MGMT only)
                                                  # Compatibility number; changes rarely (see CHANGELOG.md).
-release: LAB-261128-02                           # ADDED: release name, LAB-<YYMMDD>-<NN>; every merged change gets a new one
+release: LAB-261130-00                           # ADDED: release name, LAB-<YYMMDD>-<NN>; every merged change gets a new one
 
 environment:
   name: MidCoast-Lab

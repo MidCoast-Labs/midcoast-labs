@@ -110,7 +110,7 @@ try {
     & git add -A
     if ($oldLayout) {
         # The old layout keeps the site in the product repo, as before; .gitignore
-        # now lists inventory/site.yaml, so add it by name.
+        # now lists inventory/site.yaml and inventory/instances.yaml, so add them by name.
         & git add -f -- inventory/site.yaml inventory/instances.yaml
     }
     if (& git status --porcelain) {
