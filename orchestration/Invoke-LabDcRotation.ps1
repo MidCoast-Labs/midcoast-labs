@@ -21,7 +21,10 @@
       5. Marks the old DC retiring and makes sure each DC's DNS client has its
          fixed list (the other DC slots, then loopback; only DCs built before
          LAB-261127-01 change). Other lab machines already use every DC slot.
-      6. Re-validates the active DCs.
+      6. Re-validates the active DCs. If the first check, right after the FSMO
+         move, isn't clean, it shows one line per DC, lets DNS and the DC
+         locator settle for 5 minutes, and checks again; the second check is
+         the verdict.
       The old DC keeps running as a third DC until Retire. Check anything you
       like in between; nothing depends on it any more.
 
@@ -95,18 +98,21 @@ function Invoke-OnDc {
     finally { Remove-PSSession $s -ErrorAction SilentlyContinue }
 }
 
-function Test-DcHealth {
-    # Runs each DC's validation; $true if none has a Critical failure.
+function Get-DcReports {
+    # Runs each DC's validation and returns the reports, without printing them.
     param([object[]] $Dcs)
-    $ok = $true
     foreach ($dc in $Dcs) {
         $s = Connect-Dc $dc
-        try { $report = Invoke-LabRemoteValidation -Session $s } finally { Remove-PSSession $s -ErrorAction SilentlyContinue }
-        Write-LabReport -Report $report
-        $script:lastStatus += [string] $report.status
-        if ($report.stop_deployment) { $ok = $false }
+        try { Invoke-LabRemoteValidation -Session $s } finally { Remove-PSSession $s -ErrorAction SilentlyContinue }
     }
-    $ok
+}
+
+function Test-DcHealth {
+    # Runs and prints each DC's validation; $true if none has a Critical failure.
+    param([object[]] $Dcs)
+    $reports = @(Get-DcReports $Dcs)
+    foreach ($report in $reports) { Write-LabReport -Report $report }
+    @($reports | Where-Object { $_.stop_deployment }).Count -eq 0
 }
 
 function Test-IsDc {
@@ -427,15 +433,30 @@ try {
         # (DNS SRV records and the DC locator cache take a few minutes): dcdiag's
         # FsmoCheck and the Group Policy cmdlets, which talk to the PDC, fail until
         # then. So: validate, and if anything isn't clean, settle and validate again.
+        # That first check is a probe, not the verdict: if it isn't clean it shows
+        # one neutral line per DC, and the second check's findings are the verdict.
         Start-Sleep -Seconds 120
-        $script:lastStatus = @()
-        $healthy = Test-DcHealth $active
-        if (@($script:lastStatus | Where-Object { $_ -ne 'Passed' }).Count -gt 0) {
+        $first = @(Get-DcReports $active)
+        if (@($first | Where-Object { $_.status -ne 'Passed' }).Count -eq 0) {
+            foreach ($report in $first) { Write-LabReport -Report $report }
+            $healthy = $true
+        } else {
+            Write-Host '   first check, right after the FSMO move (expected to settle):' -ForegroundColor Gray
+            foreach ($report in $first) {
+                $n = @($report.results | Where-Object { -not $_.passed }).Count
+                Write-Host "     $($report.computer) [$($report.role)]: $($report.status), $n finding(s)" -ForegroundColor Gray
+            }
             Write-Host '   not clean yet; letting DNS and the DC locator settle (5 minutes), then validating again' -ForegroundColor Yellow
             foreach ($dc in $active) { Invoke-OnDc $dc -ScriptBlock { & nltest.exe /dsregdns | Out-Null; & ipconfig.exe /registerdns | Out-Null } | Out-Null }
             Start-Sleep -Seconds 300
-            $script:lastStatus = @()
-            $healthy = Test-DcHealth $active
+            Write-Host '   after settling:'
+            $second = @(Get-DcReports $active)
+            foreach ($report in $second) { Write-LabReport -Report $report }
+            $healthy = @($second | Where-Object { $_.stop_deployment }).Count -eq 0
+            if (@($second | Where-Object { $_.status -ne 'Passed' }).Count -gt 0) {
+                Write-Host '   first check, for comparison:'
+                foreach ($report in $first) { Write-LabReport -Report $report }
+            }
         }
         if (-not $healthy) { Write-Warning 'An active DC has Critical failures (above). Fix them, or undo with -Stage Abort, before Retire.' }
 

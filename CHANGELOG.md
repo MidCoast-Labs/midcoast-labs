@@ -18,6 +18,24 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261130-03 (compatibility 1.8): DC rotation's first check after the FSMO move no longer looks like a failure
+
+Needs: nothing (`git pull`; the next `Invoke-LabDcRotation.ps1 -Stage Add` uses it).
+
+Changed:
+- **`Invoke-LabDcRotation.ps1 -Stage Add` shows its first validation after the FSMO move
+  as a probe** (issue #30). Right after the move, the DCs are often still locating the
+  old PDC emulator, so AD-003, FSMO-001, TIME-001 and LAPS-002 fail until DNS and the DC
+  locator settle. Those findings used to be printed in red as CRITICAL/HIGH before the
+  script said it expected them to settle, which read as if the rotation had broken
+  something. Now, if the first check isn't clean, it prints one grey line per DC
+  (`<computer> [<role>]: <status>, <n> finding(s)`), settles for 5 minutes as before and
+  checks again; the second check, in full and in its normal colours, is the verdict. If
+  the second check still isn't clean, the first check's findings are printed in full
+  after it, for comparison. A clean first check is the verdict, as before; any status
+  other than `Passed` (including `PassedWithWarnings`) still triggers the settle. The
+  pre-flight and Retire health checks print and decide exactly as before.
+
 ## LAB-261130-02 (compatibility 1.8): inventory validation requires MGMT's PowerShell version
 
 Needs: nothing (`git pull`). The shipped `lab.yaml` already has the key, and `site.yaml`
