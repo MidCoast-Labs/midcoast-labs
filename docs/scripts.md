@@ -93,7 +93,10 @@ Add      builds the replacement and moves everything onto it:
   5. Marks the old DC retiring and makes sure each DC's DNS client has its
      fixed list (the other DC slots, then loopback; only DCs built before
      LAB-261127-01 change). Other lab machines already use every DC slot.
-  6. Re-validates the active DCs.
+  6. Re-validates the active DCs. If the first check, right after the FSMO
+     move, isn't clean, it shows one line per DC, lets DNS and the DC
+     locator settle for 5 minutes, and checks again; the second check is
+     the verdict.
   The old DC keeps running as a third DC until Retire. Check anything you
   like in between; nothing depends on it any more.
 
