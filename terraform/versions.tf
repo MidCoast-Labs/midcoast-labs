@@ -9,9 +9,9 @@ terraform {
   }
 
   # State lives on the active MGMT, outside the repo (inventory: terraform.state.path).
-  # Invoke-LabTerraform (used by phases and rotations) passes it with -state;
-  # see docs/decisions.md for why it
-  # is not a backend block yet (CentralTerraformState is deferred).
+  # Invoke-LabTerraform passes the path at init (-backend-config="path=…"); see
+  # docs/decisions.md. A remote backend waits for CentralTerraformState.
+  backend "local" {}
 }
 
 provider "proxmox" {

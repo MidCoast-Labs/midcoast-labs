@@ -558,9 +558,11 @@ function Invoke-LabTerraform {
     try {
         Push-Location $tfDir
         switch ($Command) {
-            'init'   { & terraform init -input=false -no-color }
+            # The local backend's path comes from inventory at init (terraform/versions.tf
+            # has an empty backend "local" {}). No -reconfigure: a changed path stops init.
+            'init'   { & terraform init -input=false -no-color "-backend-config=path=$state" }
             'plan'   {
-                $planArgs = @('plan', '-input=false', '-no-color', "-state=$state") + $varArgs
+                $planArgs = @('plan', '-input=false', '-no-color') + $varArgs
                 if (-not $Json) { & terraform @planArgs }
                 else {
                     $planFile = Join-Path ([IO.Path]::GetTempPath()) "midcoast-$([guid]::NewGuid()).tfplan"
@@ -576,18 +578,24 @@ function Invoke-LabTerraform {
                 # instance (or this machine), then apply exactly that plan.
                 $planFile = Join-Path ([IO.Path]::GetTempPath()) "midcoast-$([guid]::NewGuid()).tfplan"
                 try {
-                    & terraform plan -input=false -no-color "-state=$state" @varArgs "-out=$planFile"
+                    & terraform plan -input=false -no-color @varArgs "-out=$planFile"
                     if ($LASTEXITCODE -ne 0) { throw "terraform plan failed (exit $LASTEXITCODE)." }
                     $plan = ConvertFrom-LabPlanJson -PlanFile $planFile
                     Assert-LabSafePlan -Plan $plan -AllowDelete $AllowDelete
-                    & terraform apply -input=false -no-color "-state=$state" $planFile
+                    & terraform apply -input=false -no-color $planFile
                 } finally {
                     Remove-Item $planFile -Force -ErrorAction SilentlyContinue
                 }
             }
-            'output' { return (& terraform output -no-color -json "-state=$state" | ConvertFrom-Json) }
+            'output' { return (& terraform output -no-color -json | ConvertFrom-Json) }
         }
-        if ($LASTEXITCODE -ne 0) { throw "terraform $Command failed (exit $LASTEXITCODE)." }
+        if ($LASTEXITCODE -ne 0) {
+            $msg = "terraform $Command failed (exit $LASTEXITCODE)."
+            if ($Command -eq 'init') {
+                $msg += " If the backend changed (first run after LAB-261130-04, or inventory terraform.state.path changed), check the path, then run once in terraform/: terraform init -reconfigure -backend-config=path=$state"
+            }
+            throw $msg
+        }
     } finally {
         Pop-Location
         Remove-Item Env:\PROXMOX_VE_API_TOKEN -ErrorAction SilentlyContinue
