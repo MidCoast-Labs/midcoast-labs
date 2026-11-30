@@ -18,6 +18,19 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261130-02 (compatibility 1.8): inventory validation requires MGMT's PowerShell version
+
+Needs: nothing (`git pull`). The shipped `lab.yaml` already has the key, and `site.yaml`
+doesn't change.
+
+Changed:
+- **`Test-LabInventory` now requires MGMT `software_versions.powershell`**, like the other
+  MGMT tool versions (issue [GH#35](https://github.com/MidCoast-Labs/midcoast-labs/issues/35)).
+  A `lab.yaml` that has MGMT `software_versions` without `powershell` (for example a copy
+  edited before LAB-261130-01) now fails with `MGMT is missing
+  software_versions.powershell.`; add `powershell: latest`, or pin a version that has a
+  win-x64 MSI.
+
 ## LAB-261130-01 (compatibility 1.8): the MGMT toolchain picks an installable PowerShell
 
 Needs: nothing (`git pull`; the next MGMT toolchain install uses it). An MGMT that

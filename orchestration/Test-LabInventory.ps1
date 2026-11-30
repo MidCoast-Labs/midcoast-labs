@@ -440,7 +440,7 @@ if ($mgmt.Count -eq 1) {
     foreach ($k in 'repo_path', 'vault_path', 'lock_path', 'cert_lock_path', 'cert_path', 'logs_path') {
         if (-not $mgmt[0].handover.$k) { Add-Finding 'Error' 'Schema' "MGMT is missing handover.$k." }
     }
-    foreach ($k in 'git', 'terraform', 'packer', 'vscode', 'keepassxc') {
+    foreach ($k in 'powershell', 'git', 'terraform', 'packer', 'vscode', 'keepassxc') {
         if (-not $mgmt[0].software_versions.$k) { Add-Finding 'Error' 'Schema' "MGMT is missing software_versions.$k." }
     }
 } else {
