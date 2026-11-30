@@ -21,14 +21,17 @@
     Or capability names, e.g. 'Rsat.Dhcp.Tools~~~~0.0.1.0', alone or with 'standard'.
 
 .PARAMETER Versions
-    Hashtable or object with git, terraform, packer, vscode, keepassxc,
-    each "latest" or an exact version (inventory: MGMT software_versions).
-    Git for Windows and KeePassXC pins are release TAGS, e.g. "v2.47.1.windows.1"
-    and "2.7.9"; HashiCorp and VS Code pins are plain versions.
+    Hashtable or object with powershell, git, terraform, packer, vscode,
+    keepassxc, each "latest" or an exact version (inventory: MGMT
+    software_versions; a missing key means "latest"). PowerShell "latest" is the
+    highest stable release with a Windows x64 MSI; a pinned one, e.g. "7.6.10",
+    must have one. Git for Windows and KeePassXC pins are release TAGS, e.g.
+    "v2.47.1.windows.1" and "2.7.9"; PowerShell, HashiCorp and VS Code pins are
+    plain versions.
 #>
 [CmdletBinding()]
 param(
-    $Versions = @{ git = 'latest'; terraform = 'latest'; packer = 'latest'; vscode = 'latest'; keepassxc = 'latest' },
+    $Versions = @{ powershell = 'latest'; git = 'latest'; terraform = 'latest'; packer = 'latest'; vscode = 'latest'; keepassxc = 'latest' },
     # 'standard', 'all', or RSAT capability names (inventory: MGMT rsat).
     [string[]] $Rsat = @('standard')
 )
@@ -72,6 +75,44 @@ function Get-GitHubAsset([string] $Repo, [string] $Version, [string] $Pattern) {
     [pscustomobject]@{ Tag = $rel.tag_name; Name = $asset.name; Url = $asset.browser_download_url }
 }
 
+# PowerShell 7 is chosen by its Windows x64 MSI, not its tag: 7.7.0 shipped without
+# one, so GitHub's latest release isn't always installable. "latest" is the highest
+# stable version that has the MSI; a pinned version must have one. The same rule as
+# template builds (packer/windows/scripts/Install-LabSoftware.ps1), copied because
+# this script runs on its own in Windows PowerShell 5.1, without the orchestration module.
+function Get-PwshMsiAsset($Release) {
+    $v = ([string] $Release.tag_name).TrimStart('v')
+    $Release.assets | Where-Object { $_.name -eq "PowerShell-$v-win-x64.msi" } | Select-Object -First 1
+}
+
+function Get-PwshMsiRelease([string] $Version) {
+    $api     = 'https://api.github.com/repos/PowerShell/PowerShell/releases'
+    $headers = $ua + @{ Accept = 'application/vnd.github+json' }
+    if (-not $Version -or $Version -eq 'latest') {
+        # Assigned before piping: Invoke-RestMethod writes a JSON array as one object.
+        $all    = Invoke-RestMethod -Uri "$api`?per_page=50" -Headers $headers -UseBasicParsing
+        $stable = @($all | Where-Object { -not $_.draft -and -not $_.prerelease -and (([string] $_.tag_name).TrimStart('v') -as [version]) } |
+            Sort-Object { [version] ([string] $_.tag_name).TrimStart('v') } -Descending)
+        $release = $stable | Where-Object { Get-PwshMsiAsset $_ } | Select-Object -First 1
+        if (-not $release) { throw 'No stable PowerShell release in the last 50 has a win-x64 MSI on GitHub.' }
+        foreach ($skipped in $stable) {
+            if ($skipped.tag_name -eq $release.tag_name) { break }
+            Write-Step "  skipping PowerShell $($skipped.tag_name): no win-x64 MSI"
+        }
+    } else {
+        try {
+            $release = Invoke-RestMethod -Uri "$api/tags/v$Version" -Headers $headers -UseBasicParsing
+        } catch {
+            throw "PowerShell $Version isn't a release on GitHub (MGMT software_versions.powershell in lab.yaml): $($_.Exception.Message)"
+        }
+        if (-not (Get-PwshMsiAsset $release)) {
+            throw "PowerShell $Version has no win-x64 MSI; pin one that has one (MGMT software_versions.powershell in lab.yaml), or use latest."
+        }
+    }
+    $asset = Get-PwshMsiAsset $release
+    [pscustomobject]@{ Tag = $release.tag_name; Name = $asset.name; Url = $asset.browser_download_url; Digest = [string] $asset.digest }
+}
+
 function Add-MachinePath([string] $Dir) {
     $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     if (($path -split ';') -notcontains $Dir) {
@@ -105,8 +146,15 @@ Write-Step '==> MGMT toolchain'
 # ── PowerShell 7 (already in pipeline templates; the hand-build needs it) ─
 $pwsh = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
 if (-not (Test-Path $pwsh)) {
-    $a = Get-GitHubAsset -Repo 'PowerShell/PowerShell' -Version 'latest' -Pattern '^PowerShell-[\d\.]+-win-x64\.msi$'
+    $a = Get-PwshMsiRelease (Get-Version 'powershell')
     $msi = Save-Download $a.Url $a.Name
+    # GitHub publishes each asset's SHA-256 (older assets have none).
+    if ($a.Digest -match '^sha256:([0-9a-fA-F]{64})$') {
+        $hash = (Get-FileHash -Algorithm SHA256 -Path $msi).Hash
+        if ($hash -ne $Matches[1].ToUpperInvariant()) { throw "$($a.Name): SHA-256 $hash doesn't match GitHub's $($a.Digest)." }
+    } else {
+        Write-Step "  $($a.Name): GitHub publishes no SHA-256 for it; not checked"
+    }
     Invoke-Installer msiexec.exe @('/i', "`"$msi`"", '/qn', '/norestart', 'ADD_PATH=1', 'ENABLE_PSREMOTING=0', 'REGISTER_MANIFEST=1', 'USE_MU=1', 'ENABLE_MU=1')
     Write-Step "  installed PowerShell $($a.Tag)"
 } else { Write-Step '  PowerShell 7 already installed' }

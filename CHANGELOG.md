@@ -18,6 +18,27 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261130-01 (compatibility 1.8): the MGMT toolchain picks an installable PowerShell
+
+Needs: nothing (`git pull`; the next MGMT toolchain install uses it). An MGMT that
+already has PowerShell 7 isn't changed (issue #35).
+
+Fixed:
+- **`Install-MgmtTools.ps1` stopped at its first step** with `No asset matching
+  '^PowerShell-[\d\.]+-win-x64\.msi$' in PowerShell/PowerShell v7.7.0`, and so did the
+  bootstrap of a pipeline-built MGMT, which runs the same `platform/roles/mgmt-tools.ps1`.
+  It asked for GitHub's latest PowerShell release, and 7.7.0 has no Windows x64 MSI.
+  LAB-261126-01 fixed this for template builds only. The MGMT toolchain now picks
+  PowerShell the way template builds do: `latest` is the highest stable version that
+  has a win-x64 MSI (7.6.10 today; a 7.7.x with an MSI is picked up when it appears),
+  each newer release it skips is logged, and the MSI's SHA-256 is checked against the
+  digest GitHub publishes.
+
+Changed:
+- **MGMT `software_versions` has a `powershell` key** in `lab.yaml` (`latest`). A pinned
+  version, e.g. `7.6.10`, must have a win-x64 MSI, or the install stops and says so. A
+  `-Versions` without `powershell` means `latest`, as before.
+
 ## LAB-261130-00 (compatibility 1.8): the product repo stands on its own
 
 Needs:
