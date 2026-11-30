@@ -233,7 +233,6 @@ setup/
   mgmt/Join-LabTailnet.ps1             step 6: MGMT-00 joins the tailnet (site.yaml tailscale.enabled)
   mgmt/Join-LabDomain.ps1              step 8: MGMT-00 joins the domain, post-join rules, restart
 tools/
-  Export-LabRelease.ps1                exports a release (no site, no ledger) for the public repo
   New-LabScriptReference.ps1           regenerates docs/scripts.md from the scripts' own help
   Test-LabPublicTree.ps1               refuses site files, secrets and deny-list matches in commits
   Install-LabGitHooks.ps1              installs the pre-push hook that runs Test-LabPublicTree

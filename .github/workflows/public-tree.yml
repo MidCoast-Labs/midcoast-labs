@@ -1,0 +1,22 @@
+# Runs tools/Test-LabPublicTree.ps1 on the whole tree: forbidden paths (site
+# files, the ledger, vaults, state, passwords files), secret-shaped lines, and
+# docs/scripts.md being current. No deny list: a site's private patterns stay
+# with the site, in its pre-push hook (tools/Install-LabGitHooks.ps1).
+name: public-tree
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  public-tree:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test-LabPublicTree
+        shell: pwsh
+        run: ./tools/Test-LabPublicTree.ps1

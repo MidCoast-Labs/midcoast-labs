@@ -14,8 +14,8 @@
 
     Run it after changing any script's parameters or help, and commit the result
     with the change. It refuses a .ps1 without a .SYNOPSIS, so every script stays
-    documented. Export-LabRelease.ps1 runs it with -Check and refuses to export
-    while docs/scripts.md is out of date.
+    documented. Test-LabPublicTree.ps1 (the pre-push hook, and CI on every PR
+    and push) runs it with -Check and fails while docs/scripts.md is out of date.
 
 .PARAMETER Check
     Don't write; exit 1 if docs/scripts.md differs from what would be written.
@@ -197,7 +197,7 @@ if ($Check) {
     $current = if (Test-Path $out) { (Get-Content -Raw -Path $out) -replace "`r`n", "`n" } else { '' }
     if ($current -ne $content) { Write-Host "docs/scripts.md is out of date; run ./tools/New-LabScriptReference.ps1 and commit it." -ForegroundColor Red; exit 1 }
     Write-Host 'docs/scripts.md is up to date.' -ForegroundColor Green
-    exit 0   # a clear exit code for callers (Export-LabRelease) and CI
+    exit 0   # a clear exit code for callers (Test-LabPublicTree) and CI
 }
 [System.IO.File]::WriteAllText($out, $content, [System.Text.UTF8Encoding]::new($false))
 Write-Host "Wrote $out ($($seen.Count) scripts)." -ForegroundColor Green

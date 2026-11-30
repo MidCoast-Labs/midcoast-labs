@@ -21,7 +21,6 @@ The scripts' comment-based help is the source of this page; `./tools/New-LabScri
 | `setup/mgmt/Join-LabTailnet.ps1` | Puts the hand-built MGMT-00 on the site's tailnet the way every pipeline-built MGMT is (site.yaml tailscale.enabled), with the reusable key from the vault (runbook step 6). | elevated, PowerShell 7 |
 | `setup/proxmox/proxmox-setup.sh` | one-time Proxmox setup for a MidCoast Lab site. | node, root |
 | `setup/proxmox/proxmox-teardown.sh` | removes a MidCoast Lab site from Proxmox, so it can be built again from scratch. | node, root |
-| `tools/Export-LabRelease.ps1` | Exports a release of the product (no site, no ledger) into a folder, for the public repo. | PowerShell 7 |
 | `tools/Install-LabGitHooks.ps1` | Installs the pre-push hook that runs Test-LabPublicTree.ps1 on every push from this clone of the product, with your site's deny list. | PowerShell 7 |
 | `tools/New-LabScriptReference.ps1` | Generates docs/scripts.md: every script in the repo, its parameters and switches, where it runs and when, from the scripts' own help. | PowerShell 7 |
 | `tools/Test-LabPublicTree.ps1` | Checks that a commit (or the commits about to be pushed) holds nothing that belongs to one site: no site files, no secrets, no private patterns. | PowerShell 7 |
@@ -566,34 +565,6 @@ bash proxmox-teardown.sh --vmid-base 3000 --dry-run  # shows the plan only
 
 On the machine where you prepare releases (PowerShell 7 and git).
 
-### `tools/Export-LabRelease.ps1`
-
-Exports a release of the product (no site, no ledger) into a folder, for the public repo.
-
-Runs: PowerShell 7.
-
-Takes the files of a commit (default HEAD) from git, not the working tree, so only
-committed work is exported. Leaves out everything that describes one lab:
-  inventory/site.yaml, inventory/instances.yaml, terraform/.terraform.lock.hcl,
-  tools/release-deny.txt
-and writes an empty ledger in its place. Everything in -Destination except .git is
-replaced, so files removed from the product disappear there too.
-
-Then it scans the result, and refuses (deleting nothing, but listing the hits) if any
-file contains:
-  - a pattern from tools/release-deny.txt (this site's names, addresses, accounts), or
-  - something shaped like a secret: a Tailscale or GitHub key, a private key, a
-    Proxmox token with its secret.
-
-| Parameter | Required | Default | Meaning |
-|---|---|---|---|
-| `-Destination <string>` | yes |  |  |
-| `-Ref <string>` |  | `'HEAD'` |  |
-
-```powershell
-./tools/Export-LabRelease.ps1 -Destination ../midcoast-labs
-```
-
 ### `tools/Install-LabGitHooks.ps1`
 
 Installs the pre-push hook that runs Test-LabPublicTree.ps1 on every push from this clone of the product, with your site's deny list.
@@ -631,8 +602,8 @@ folder (orchestration -> the active MGMT, setup/mgmt -> MGMT-00, and so on).
 
 Run it after changing any script's parameters or help, and commit the result
 with the change. It refuses a .ps1 without a .SYNOPSIS, so every script stays
-documented. Export-LabRelease.ps1 runs it with -Check and refuses to export
-while docs/scripts.md is out of date.
+documented. Test-LabPublicTree.ps1 (the pre-push hook, and CI on every PR
+and push) runs it with -Check and fails while docs/scripts.md is out of date.
 
 | Parameter | Required | Default | Meaning |
 |---|---|---|---|
@@ -652,9 +623,8 @@ Runs: PowerShell 7.
 The product repo is public and shared by every site; each site's own files
 live in its site folder (site/, its own repo), never in the product. This
 refuses, listing every hit:
-  - a forbidden path: site/, inventory/site.yaml, *.kdbx, *.tfstate*,
-    passwords*, and inventory/instances.yaml unless it is the empty ledger
-    (instances: [] and templates: [] only);
+  - a forbidden path: site/, inventory/site.yaml, inventory/instances.yaml,
+    *.kdbx, *.tfstate*, passwords*;
   - a line shaped like a secret: a Tailscale or GitHub key, a private key,
     a Proxmox token with its secret;
   - with -DenyPath or -UseSiteDenyList, a line matching a pattern from a
@@ -671,6 +641,11 @@ The pre-push hook from Install-LabGitHooks.ps1 runs it with -Head, -Base
 and -UseSiteDenyList before every push: once a branch reaches GitHub it is
 public, so that hook is the only check that runs before a leak, and the
 only one that knows your private patterns.
+
+CI (.github/workflows/public-tree.yml) also runs it, on the whole tree and
+without a deny list, on every PR and every push to master. By then the
+commits are already public, so it catches what slipped past a clone without
+the hook; it doesn't replace the hook.
 
 | Parameter | Required | Default | Meaning |
 |---|---|---|---|

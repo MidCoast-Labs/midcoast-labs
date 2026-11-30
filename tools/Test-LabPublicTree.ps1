@@ -8,9 +8,8 @@
     The product repo is public and shared by every site; each site's own files
     live in its site folder (site/, its own repo), never in the product. This
     refuses, listing every hit:
-      - a forbidden path: site/, inventory/site.yaml, *.kdbx, *.tfstate*,
-        passwords*, and inventory/instances.yaml unless it is the empty ledger
-        (instances: [] and templates: [] only);
+      - a forbidden path: site/, inventory/site.yaml, inventory/instances.yaml,
+        *.kdbx, *.tfstate*, passwords*;
       - a line shaped like a secret: a Tailscale or GitHub key, a private key,
         a Proxmox token with its secret;
       - with -DenyPath or -UseSiteDenyList, a line matching a pattern from a
@@ -27,6 +26,11 @@
     and -UseSiteDenyList before every push: once a branch reaches GitHub it is
     public, so that hook is the only check that runs before a leak, and the
     only one that knows your private patterns.
+
+    CI (.github/workflows/public-tree.yml) also runs it, on the whole tree and
+    without a deny list, on every PR and every push to master. By then the
+    commits are already public, so it catches what slipped past a clone without
+    the hook; it doesn't replace the hook.
 
 .PARAMETER Ref
     The commit whose whole tree is checked when -Head isn't given.
@@ -87,23 +91,14 @@ if ($UseSiteDenyList) {
 $deny = @(foreach ($f in $denyFiles) { Get-Content $f | Where-Object { $_ -and $_ -notmatch '^\s*#' } })
 
 # ── Forbidden paths ────────────────────────────────────────────────────────
-function Test-LabEmptyLedger([string] $Text) {
-    # The ledger a new site starts with, as the export writes it: comments,
-    # 'instances: []' and 'templates: []', nothing else.
-    $lines = @($Text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
-    $lines.Count -eq 2 -and $lines -contains 'instances: []' -and $lines -contains 'templates: []'
-}
-function Get-LabPathHit([string] $Path, [string] $Commit) {
+function Get-LabPathHit([string] $Path) {
     $leaf = ($Path -split '/')[-1]
     if ($Path -like 'site/*' -or $Path -eq 'site') { return "${Path}: a site folder file (site/ belongs to the site's own repo)" }
     if ($Path -eq 'inventory/site.yaml')            { return "${Path}: a site's site.yaml" }
     if ($leaf -like '*.kdbx')                       { return "${Path}: a KeePass vault" }
     if ($leaf -like '*.tfstate*')                   { return "${Path}: Terraform state" }
     if ($leaf -like 'passwords*')                   { return "${Path}: a passwords file" }
-    if ($Path -eq 'inventory/instances.yaml') {
-        $text = (& git -C $repo show "${Commit}:$Path" 2>$null) -join "`n"
-        if ($LASTEXITCODE -eq 0 -and -not (Test-LabEmptyLedger $text)) { return "${Path}: a site's ledger (only the empty ledger may be in the product)" }
-    }
+    if ($Path -eq 'inventory/instances.yaml')       { return "${Path}: a site's ledger (it belongs in site/)" }
 }
 
 $hits = [System.Collections.Generic.List[string]]::new()
@@ -126,7 +121,7 @@ if ($Head) {
     Write-Host "Checking $($commits.Count) commit(s) up to $($headSha.Substring(0, 12))"
     foreach ($c in $commits) {
         foreach ($p in @(Invoke-Git diff-tree --root --no-commit-id --name-only -r --no-renames --diff-filter=d $c)) {
-            $h = Get-LabPathHit -Path $p -Commit $c
+            $h = Get-LabPathHit -Path $p
             if ($h) { $hits.Add("$($c.Substring(0, 12)) $h") }
         }
         # Added lines only, with their file and line number in the commit.
@@ -141,7 +136,7 @@ if ($Head) {
 } else {
     $treeRef = (Invoke-Git rev-parse --verify "$Ref^{commit}").Trim()
     Write-Host "Checking the tree of $Ref ($($treeRef.Substring(0, 12)))"
-    # Every file's content, from git (not the working tree), as the export did.
+    # Every file's content, from git (not the working tree).
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "midcoast-tree-$([guid]::NewGuid())"
     $zip = "$tmp.zip"
     try {
@@ -161,7 +156,7 @@ if ($Head) {
     }
 }
 foreach ($p in @(Invoke-Git ls-tree -r --name-only $treeRef)) {
-    $h = Get-LabPathHit -Path $p -Commit $treeRef
+    $h = Get-LabPathHit -Path $p
     if ($h) { $hits.Add("tree: $h") }
 }
 
