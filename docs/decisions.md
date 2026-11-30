@@ -185,10 +185,15 @@ never restored from a snapshot; it is rebuilt by rotation.
 
 **Terraform state on the active MGMT**, outside the repo (`C:\MidCoastLab\state`). Back it
 up. Losing it isn't fatal, since the VMs can be imported, but it's tedious. A MGMT rotation
-copies it to the new MGMT. There is no `backend` block: `Invoke-LabTerraform` passes the
-path with `-state`, so the state file never lands in the repo working tree and the
-location comes from inventory. `CentralTerraformState` remains deferred; it will add a
-remote backend.
+copies it to the new MGMT. `terraform/` has a `local` backend with no path in the repo:
+`Invoke-LabTerraform` supplies the inventory path at `init` (`-backend-config=path=…`), so
+the state file never lands in the repo working tree and the location comes from inventory.
+(Until LAB-261130-04 there was no `backend` block and the path was passed with `-state`,
+which Terraform deprecated.) `init` runs without `-reconfigure` on purpose: if
+`terraform.state.path` changes, `init` stops with "Backend configuration changed" instead
+of quietly pointing at a new, empty file. Move the state file yourself, then run
+`terraform init -reconfigure -backend-config=path=<new path>` once in `terraform/`.
+`CentralTerraformState` remains deferred; it will swap this for a remote backend.
 
 ## Linked clones and template versions
 

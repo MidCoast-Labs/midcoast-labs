@@ -18,6 +18,29 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261130-04 (compatibility 1.8): Terraform's state path is set through the local backend
+
+Needs: nothing (`git pull`; the next run's `init` configures the local backend at the same
+state file). If that `init` stops instead ("Backend configuration changed", or a migration
+offer because a stray `terraform/terraform.tfstate` exists), check `terraform.state.path`,
+move any stray `terraform/terraform.tfstate` aside, and run once in `terraform/`:
+`terraform init -reconfigure -backend-config=path=<terraform.state.path>`. The error from
+`Invoke-LabTerraform` says the same.
+
+Fixed:
+- **Every Terraform plan and apply warned `Deprecated flag: -state`** (issue #29).
+  `Invoke-LabTerraform` passed `-state=<terraform.state.path>` to `plan`, `apply` and
+  `output` because `terraform/` had no backend block, and a later Terraform release may
+  drop the flag. `terraform/versions.tf` now has an empty `backend "local" {}`, and
+  `Invoke-LabTerraform` passes the inventory path at `init` (`-backend-config=path=…`)
+  instead of `-state`. The state stays where it was, outside the repo, and its path still
+  comes from inventory.
+
+Changed:
+- **`init` doesn't reconfigure the backend by itself.** If `terraform.state.path` changes,
+  `init` stops instead of pointing at a new, empty state file; see
+  [docs/decisions.md](docs/decisions.md).
+
 ## LAB-261130-03 (compatibility 1.8): DC rotation's first check after the FSMO move no longer looks like a failure
 
 Needs: nothing (`git pull`; the next `Invoke-LabDcRotation.ps1 -Stage Add` uses it).
