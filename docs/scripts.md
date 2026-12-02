@@ -925,6 +925,12 @@ and the balloon service), keeps a Windows client image sysprep-safe and
 unencrypted, and opens a build-only WinRM/HTTPS listener for Packer.
 Initialize-LabRemoting.ps1 replaces that listener on each clone's first boot.
 
+Packer finds the VM's address through the QEMU guest agent, so a build that
+hangs at "Waiting for WinRM" with no IP is one of: no network adapter
+(NetKVM driver), no DHCP lease on the lab bridge, or no guest agent. This
+script checks each and says which in its log, C:\Windows\Temp\build-bootstrap.log,
+which always ends with the reason if it stopped (issue #36).
+
 ### `packer/windows/scripts/Finalize-Template.ps1`
 
 Packer provisioner, last step: clean up, enable Cloudbase-Init, sysprep /generalize.
