@@ -18,6 +18,39 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261202-00 (compatibility 1.8): a rejected Proxmox token says which one, and how to fix it
+
+Needs: nothing (`git pull`). `site.yaml`, the vault's format and the ledger don't change.
+
+Fixed:
+- **`Build-LabTemplate.ps1` stopped with a bare `401 (Authentication failed!)`** when the
+  Packer token's secret in the vault was wrong (issue
+  [GH#36](https://github.com/MidCoast-Labs/midcoast-labs/issues/36)). The pre-flight
+  checks only the provisioning token, and nothing said which token failed or where its
+  secret lives. The build now checks the Packer token (`GET /version`) right after loading
+  it, before deleting unused versions and before Packer, and on failure names the token ID,
+  the vault entry, and the command that replaces it.
+- **Every Proxmox API 401 names the token** (`Invoke-LabPveApi`): `token '<user>!<name>'
+  was rejected (401)`, the vault entry that holds its secret, the line to copy from the
+  node's `/root/midcoast-<site>-secrets.txt`, and the `-Replace` command below. Never the
+  secret. Other API errors are unchanged. The pre-flight's finding shows the same text.
+- **A token secret that isn't a UUID is an error before any API call**
+  (`Get-LabPveToken`). Proxmox always generates token secrets as UUIDs, so a pasted
+  whole line (`Proxmox token … : <secret>`), a password or a stray space could never work.
+- **A rejected token no longer skips the template checks**: `New-LabTemplateVersion`
+  still ignores other API errors, but stops on a 401 instead of silently skipping the
+  duplicate-name and free-VMID checks.
+
+Added:
+- **`Initialize-LabVault.ps1 -Replace <entry>[,<entry>]`** asks again for entries that
+  already exist and replaces them: for a token re-created on the node (`proxmox-setup.sh`
+  after a teardown makes new secrets, and a plain re-run of `Initialize-LabVault` keeps
+  the old ones) or for text pasted wrongly. Only the entries you paste can be replaced
+  (the two Proxmox token secrets, the Tailscale auth key, the borrowed templates'
+  Administrator password); generated and chosen passwords are refused before the vault is
+  opened, since replacing one would lock you out of existing machines. Pasting nothing
+  leaves the entry as it was. The end-of-run Tailscale hint now points to it too.
+
 ## LAB-261130-06 (compatibility 1.8): a diagnostics report that is safe to post
 
 Needs: nothing (`git pull`). `site.yaml` and the ledger don't change.

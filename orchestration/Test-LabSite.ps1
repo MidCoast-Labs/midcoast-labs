@@ -51,6 +51,7 @@ function Invoke-Probe {
     } catch {
         $status = 0
         try { $status = [int] $_.Exception.Response.StatusCode } catch { }
+        if ($_.Exception -is [System.UnauthorizedAccessException]) { $status = 401 }   # Invoke-LabPveApi's named 401
         $msg = $_.ErrorDetails.Message
         if (-not $msg) { $msg = $_.Exception.Message }
         [pscustomobject]@{ Ok = $false; Status = $status; Data = $null; Message = $msg }

@@ -392,7 +392,7 @@ Runs: PowerShell 7.
        question and generates them all
      - everything else (built-in Administrator, DSRM, service accounts):
        generates a random 24-character password
-   Existing entries are never changed.
+   Existing entries are never changed, except those named in -Replace.
 4. Sets your git identity from site.yaml (Set-LabGitIdentity), since this
    runs once per account on every MGMT.
 
@@ -403,9 +403,11 @@ existing vault and reports every entry as 'exists'.
 |---|---|---|---|
 | `-DatabasePath <string>` | yes |  | The .kdbx file, outside the repo: lab.yaml handover.vault_path (C:\MidCoastLab\MidCoastLab.kdbx). |
 | `-GeneratePasswords` |  |  | Generate every account password without asking, including your own <username> and <username>-a accounts (read them later with Get-Secret -Vault <vault> -Name <account> -AsPlainText). |
+| `-Replace <string[]>` |  | `@()` | Ask again for these entries even though they exist, and replace them. Only the entries you paste can be replaced: the two Proxmox token secrets, the Tailscale auth key and the borrowed templates' Administrator password. Use it when a token was re-created on the node (proxmox-setup.sh after a teardown) or the wrong text was pasted; the 401 and token errors name the entry. Generated and chosen passwords are refused: they are set on existing machines, and a new one in the vault would lock you out of them. |
 
 ```powershell
 ./setup/mgmt/Initialize-LabVault.ps1 -DatabasePath C:\MidCoastLab\MidCoastLab.kdbx
+./setup/mgmt/Initialize-LabVault.ps1 -DatabasePath C:\MidCoastLab\MidCoastLab.kdbx -Replace MidCoast-Proxmox-packer
 ```
 
 ### `setup/mgmt/Install-MgmtTools.ps1`
