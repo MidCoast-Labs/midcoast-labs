@@ -82,6 +82,21 @@ if ($pwshRel.Unreachable) {
     Write-Host "PowerShell for the template: $($pwshRel.Version)$(if ($pwshWant -in '', 'latest') { ' (latest with an MSI)' })"
 }
 $token = Get-LabPveToken -Inventory $inv -Purpose packer
+# The pre-flight checked only the provisioning token. Check this one now, in
+# seconds, before the cleanup and the Packer run (issue #36).
+try { $null = Invoke-LabPveApi -Inventory $inv -Token $token -Method GET -Path '/version' }
+catch {
+    $sa    = $inv.proxmox.service_account
+    $id    = "$($sa.user)!$($sa.packer_token_name)"
+    $entry = $inv.secrets.entries.proxmox_packer_token
+    $why = if ($_.Exception -is [System.UnauthorizedAccessException]) {
+        "Proxmox rejected it (401): its secret in the vault doesn't match the node (mistyped, or the token was re-created by proxmox-setup.sh after a teardown, or deleted)."
+    } else { $_.Exception.Message }
+    throw ("The Packer token '$id' doesn't work. $why`n" +
+        "Its secret is in vault $($inv.secrets.vault), entry '$entry'. Replace it with the secret from the Packer line ($id) in the node's $(Get-LabNodeSecretsFile -Inventory $inv) (only the part after ' : '):`n" +
+        "  $(Get-LabVaultReplaceCommand -Inventory $inv -Entry $entry)`n" +
+        "If that file was shredded, delete the token '$($sa.packer_token_name)' of $($sa.user) on the node (web UI: Datacenter > Permissions > API Tokens), run proxmox-setup.sh again (it creates the token and prints its new secret), and paste that secret the same way.")
+}
 
 # Free the range first: delete versions no VM uses any more.
 Remove-LabUnusedTemplates -Inventory $inv -Token $token

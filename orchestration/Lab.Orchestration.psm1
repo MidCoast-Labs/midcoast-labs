@@ -182,7 +182,10 @@ function New-LabTemplateVersion {
     # is never reused even after an older version is deleted.
     $node = $Inventory.proxmox.node
     $pveNames = @()
-    try { $pveNames = @(Invoke-LabPveApi -Inventory $Inventory -Token $Token -Method GET -Path "/nodes/$node/qemu" | ForEach-Object name) } catch { }
+    # Other errors are ignored (the ledger still counts), but a rejected token
+    # would silently skip the duplicate-name check: stop on that.
+    try { $pveNames = @(Invoke-LabPveApi -Inventory $Inventory -Token $Token -Method GET -Path "/nodes/$node/qemu" | ForEach-Object name) }
+    catch { if ($_.Exception -is [System.UnauthorizedAccessException]) { throw } }
     $prefix = "$family-$stamp-"
     $usedSeq = @(@($Templates | Where-Object { $_.family -eq $family -and "$($_.build_date)" -eq $stamp } | ForEach-Object { [int] $_.sequence }) +
                  @($pveNames | Where-Object { $_ -like "$prefix*" } | ForEach-Object { $n = $_.Substring($prefix.Length); if ($n -match '^\d+$') { [int] $n } }))
@@ -193,7 +196,8 @@ function New-LabTemplateVersion {
         if ($held -contains $id) { continue }
         if (Test-LabPveVm -Inventory $Inventory -Token $Token -VmId $id) { continue }
         # Cluster-wide: is the ID free anywhere (other nodes, VMs the token can't see)?
-        try { $null = Invoke-LabPveApi -Inventory $Inventory -Token $Token -Method GET -Path "/cluster/nextid?vmid=$id" } catch { continue }
+        try { $null = Invoke-LabPveApi -Inventory $Inventory -Token $Token -Method GET -Path "/cluster/nextid?vmid=$id" }
+        catch { if ($_.Exception -is [System.UnauthorizedAccessException]) { throw }; continue }
         $vmid = $id; break
     }
     if ($null -eq $vmid) {
@@ -473,6 +477,15 @@ function Invoke-LabPveApi {
     catch {
         # Never let the token secret reach the console or a log.
         $secret = ($Token -split '=', 2)[-1]
+        $status = 0
+        try { $status = [int] $_.Exception.Response.StatusCode } catch { }
+        if ($status -eq 401) {
+            # The bare .NET text ("401 (Authentication failed!)") says nothing about
+            # which token or where its secret lives (issue #36). Name the token ID,
+            # never the secret. UnauthorizedAccessException lets callers that
+            # otherwise ignore API errors tell an auth failure apart.
+            throw [System.UnauthorizedAccessException]::new((Get-LabPveTokenRejectedMessage -Inventory $Inventory -Token $Token -Method $Method -Path $Path))
+        }
         $text = "$($_.Exception.Message) $($_.ErrorDetails.Message)"
         if ($secret -and $text.Contains($secret)) {
             throw "Proxmox API $Method $Path failed: $($_.Exception.Message.Replace($secret, '<redacted>'))"
@@ -502,6 +515,59 @@ function Wait-LabPveTask {
         Start-Sleep -Seconds 5
     }
     throw "Proxmox task timed out: $Upid"
+}
+
+function Get-LabPveTokenId {
+    # "user@realm!name" from "user@realm!name=secret"; never the secret.
+    param([string] $Token)
+    if ($Token -notmatch '=') { return '<unknown token>' }
+    ($Token -split '=', 2)[0]
+}
+
+function Get-LabPveTokenEntry {
+    # The vault entry that holds this token's secret, or $null for a token the
+    # inventory doesn't name.
+    param([Parameter(Mandatory)] $Inventory, [string] $TokenId)
+    $sa = $Inventory.proxmox.service_account
+    $e  = $Inventory.secrets.entries
+    switch ($TokenId) {
+        "$($sa.user)!$($sa.packer_token_name)" { return $e.proxmox_packer_token }
+        "$($sa.user)!$($sa.token_name)"        { return $e.proxmox_terraform_token }
+    }
+    $null
+}
+
+function Get-LabVaultReplaceCommand {
+    # The command that asks for a prompted vault entry again (Initialize-LabVault -Replace).
+    param([Parameter(Mandatory)] $Inventory, [Parameter(Mandatory)] [string] $Entry)
+    $db = $null
+    try { $db = (Get-LabMgmtDefinition -Inventory $Inventory).handover.vault_path } catch { }
+    if (-not $db) { $db = '<vault .kdbx>' }
+    "./setup/mgmt/Initialize-LabVault.ps1 -DatabasePath $db -Replace $Entry"
+}
+
+function Get-LabNodeSecretsFile {
+    # Where proxmox-setup.sh keeps the token lines on the node until they're shredded.
+    param([Parameter(Mandatory)] $Inventory)
+    $name = $Inventory.site.name
+    if (-not $name) { $name = '<site>' }
+    "/root/midcoast-$name-secrets.txt"
+}
+
+function Get-LabPveTokenRejectedMessage {
+    param(
+        [Parameter(Mandatory)] $Inventory,
+        [Parameter(Mandatory)] [string] $Token,
+        [string] $Method,
+        [string] $Path
+    )
+    $id    = Get-LabPveTokenId -Token $Token
+    $entry = Get-LabPveTokenEntry -Inventory $Inventory -TokenId $id
+    $msg = "Proxmox API $Method ${Path}: token '$id' was rejected (401). Its secret in the vault doesn't match the node: it was mistyped, or the token was re-created (proxmox-setup.sh after a teardown) or deleted."
+    if ($entry) {
+        $msg += " The secret is vault $($Inventory.secrets.vault), entry '$entry'. Replace it with the secret from the line for $id in the node's $(Get-LabNodeSecretsFile -Inventory $Inventory) (only the part after ' : '): $(Get-LabVaultReplaceCommand -Inventory $Inventory -Entry $entry)"
+    }
+    $msg
 }
 
 function Test-LabPveVm {
@@ -991,10 +1057,18 @@ function Get-LabPveToken {
     )
     $sa = $Inventory.proxmox.service_account
     if ($Purpose -eq 'packer') {
-        "$($sa.user)!$($sa.packer_token_name)=" + (Get-LabSecretText -Inventory $Inventory -Name $Inventory.secrets.entries.proxmox_packer_token)
+        $id = "$($sa.user)!$($sa.packer_token_name)"; $entry = $Inventory.secrets.entries.proxmox_packer_token
     } else {
-        "$($sa.user)!$($sa.token_name)=" + (Get-LabSecretText -Inventory $Inventory -Name $Inventory.secrets.entries.proxmox_terraform_token)
+        $id = "$($sa.user)!$($sa.token_name)";        $entry = $Inventory.secrets.entries.proxmox_terraform_token
     }
+    $secret = Get-LabSecretText -Inventory $Inventory -Name $entry
+    # Proxmox always generates a token's secret, as a UUID, so anything else (the
+    # whole printed line, a password, a stray space) can only be rejected by the
+    # API. Say so before any call, and never show the value.
+    if ($secret -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') {
+        throw "Vault entry '$entry' in vault $($Inventory.secrets.vault) isn't a Proxmox token secret (expected only the UUID after ' : ' in the line proxmox-setup.sh printed for $id). Replace it: $(Get-LabVaultReplaceCommand -Inventory $Inventory -Entry $entry)"
+    }
+    "$id=$secret"
 }
 
 function Stop-LabPveVm {
@@ -1653,6 +1727,6 @@ Export-ModuleMember -Function Get-LabRepoRoot, Get-LabInventoryPath, Get-LabSite
     New-LabPayloadArchive, Publish-LabPayload, Get-LabGuestState, Wait-LabBootstrap, Get-LabValidationReport,
     Invoke-LabRemoteValidation, Write-LabReport, Write-LabCommitHint,
     Get-LabMgmtDefinition, Get-LabHandoverLock, Get-LabCertLock, Assert-LabNotHandedOver, Assert-LabSafePlan,
-    Register-LabInitialInstances, Remove-LabInstance, ConvertFrom-LabPlanJson, Get-LabPveToken, Stop-LabPveVm, Remove-LabPveVm,
+    Register-LabInitialInstances, Remove-LabInstance, ConvertFrom-LabPlanJson, Get-LabPveToken, Get-LabVaultReplaceCommand, Get-LabNodeSecretsFile, Stop-LabPveVm, Remove-LabPveVm,
     Deploy-LabInstance, New-LabMetadata, Get-LabGuestCredentials, Add-LabTailscaleSecret, Disconnect-LabGuestTailscale,
     Copy-LabFileToSession, Send-LabFolder, Get-LabCertRunsPath, Get-LabCertHandover, Send-LabHandover, Clear-LabHandoverTarget, Test-LabHandoverComplete, Set-LabHandoverLock, Remove-LabHandoverLock, Remove-LabComputerRecords

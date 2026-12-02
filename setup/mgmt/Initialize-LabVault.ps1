@@ -23,7 +23,7 @@
            question and generates them all
          - everything else (built-in Administrator, DSRM, service accounts):
            generates a random 24-character password
-       Existing entries are never changed.
+       Existing entries are never changed, except those named in -Replace.
     4. Sets your git identity from site.yaml (Set-LabGitIdentity), since this
        runs once per account on every MGMT.
 
@@ -39,13 +39,25 @@
     <username> and <username>-a accounts (read them later with
     Get-Secret -Vault <vault> -Name <account> -AsPlainText).
 
+.PARAMETER Replace
+    Ask again for these entries even though they exist, and replace them. Only
+    the entries you paste can be replaced: the two Proxmox token secrets, the
+    Tailscale auth key and the borrowed templates' Administrator password. Use it
+    when a token was re-created on the node (proxmox-setup.sh after a teardown)
+    or the wrong text was pasted; the 401 and token errors name the entry.
+    Generated and chosen passwords are refused: they are set on existing
+    machines, and a new one in the vault would lock you out of them.
+
 .EXAMPLE
     ./setup/mgmt/Initialize-LabVault.ps1 -DatabasePath C:\MidCoastLab\MidCoastLab.kdbx
+.EXAMPLE
+    ./setup/mgmt/Initialize-LabVault.ps1 -DatabasePath C:\MidCoastLab\MidCoastLab.kdbx -Replace MidCoast-Proxmox-packer
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $DatabasePath,
-    [switch] $GeneratePasswords
+    [switch] $GeneratePasswords,
+    [string[]] $Replace = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +67,19 @@ Import-Module Microsoft.PowerShell.SecretManagement, SecretManagement.KeePass
 $inv   = Import-LabInventory -ProductPath (Join-Path $repo 'inventory/lab.yaml') -SitePath (Get-LabSiteFile -RepoRoot $repo -Name site)
 $vault = $inv.secrets.vault
 $e     = $inv.secrets.entries
+
+# The entries you paste (not generated, not chosen): the only ones -Replace may
+# ask for again.
+$prompted = @($e.proxmox_terraform_token, $e.proxmox_packer_token)
+if ($inv.tailscale.enabled) { $prompted += $e.tailscale_authkey }
+# Borrowed templates (site.yaml templates.shared_from) carry the owner lab's local
+# Administrator password; this site needs it once per clone (1.7).
+if ($null -ne $inv.proxmox.templates_from) { $prompted += $e.template_administrator }
+# Checked before the vault is touched, so a wrong name changes nothing.
+$notPrompted = @($Replace | Where-Object { $prompted -notcontains $_ })
+if ($notPrompted.Count -gt 0) {
+    throw "-Replace can't replace $($notPrompted -join ', '): only the entries you paste can be replaced on this site ($($prompted -join ', ')). Generated and chosen passwords are set on existing machines; a new one in the vault would lock you out of them."
+}
 
 function Read-Password([string] $Prompt) {
     # A SecureString from the console, as plain text for the tools that need it.
@@ -145,15 +170,11 @@ foreach ($a in @($inv.identity.administrative_model.administrators)) {
     $chosen += $a.username
     $chosen += "$($a.username)$($inv.identity.administrative_model.account_suffix)"
 }
-$prompted = @($e.proxmox_terraform_token, $e.proxmox_packer_token)
-if ($inv.tailscale.enabled) { $prompted += $e.tailscale_authkey }
-# Borrowed templates (site.yaml templates.shared_from) carry the owner lab's local
-# Administrator password; this site needs it once per clone (1.7).
-if ($null -ne $inv.proxmox.templates_from) { $prompted += $e.template_administrator }
 
 $existing = @(Get-SecretInfo -Vault $vault | ForEach-Object Name)
 foreach ($name in $prompted) {
-    if ($existing -contains $name) { Write-Host "  $name exists"; continue }
+    $replacing = ($existing -contains $name) -and ($Replace -contains $name)
+    if ($existing -contains $name -and -not $replacing) { Write-Host "  $name exists"; continue }
     if ($name -eq $e.tailscale_authkey) {
         Write-Host "  Tailscale auth key: make it REUSABLE, tagged (e.g. tag:midcoast-lab) and NOT ephemeral (leave 'Ephemeral' off)." -ForegroundColor Yellow
         Write-Host "  It goes to every MGMT the pipeline builds; an ephemeral device drops off the tailnet when it's offline and can't rejoin." -ForegroundColor Yellow
@@ -162,9 +183,13 @@ foreach ($name in $prompted) {
         Write-Host "  This site borrows the templates of the lab at vmid_base $($inv.proxmox.templates_from). Paste THAT lab's local Administrator" -ForegroundColor Yellow
         Write-Host "  password (its vault: $($e.local_administrator)). Each clone gets this site's own password on first connection." -ForegroundColor Yellow
     }
+    if ($replacing) { Write-Host "  Replacing $name (the current value is kept until you paste the new one)." -ForegroundColor Yellow }
     $v = Read-Host "Paste the secret for $name" -AsSecureString
+    if ($replacing -and $v.Length -eq 0) { Write-Host "  Nothing pasted; $name unchanged."; continue }
+    # Remove, then set: not every vault extension overwrites an existing entry.
+    if ($replacing) { Remove-Secret -Vault $vault -Name $name }
     Set-Secret -Vault $vault -Name $name -SecureStringSecret $v
-    Write-Host "  $name stored"
+    Write-Host "  $name $(if ($replacing) { 'replaced' } else { 'stored' })"
 }
 foreach ($name in $generated) {
     if ($existing -contains $name) { Write-Host "  $name exists"; continue }
@@ -200,5 +225,5 @@ Write-Host "  $(Set-LabGitIdentity -Inventory $inv)"
 Write-Host "`nVault $vault is ready for $env:USERNAME. Back up $DatabasePath and its master password outside the lab." -ForegroundColor Green
 Write-Host "Pipeline scripts ask for the master password when the vault is locked (or run: Unlock-SecretVault -Name $vault)."
 if ($inv.tailscale.enabled) {
-    Write-Host "Tailscale auth keys expire. To replace it later (reusable, tagged, not ephemeral): Set-Secret -Vault $vault -Name $($e.tailscale_authkey) -Secret (Read-Host -AsSecureString 'New key')"
+    Write-Host "Tailscale auth keys expire. To replace it later (reusable, tagged, not ephemeral): ./setup/mgmt/Initialize-LabVault.ps1 -DatabasePath $DatabasePath -Replace $($e.tailscale_authkey)"
 }
