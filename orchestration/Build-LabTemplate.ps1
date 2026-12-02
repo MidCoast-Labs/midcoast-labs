@@ -146,6 +146,9 @@ try {
     & packer validate .
     if ($LASTEXITCODE -ne 0) { throw 'packer validate failed.' }
     $env:PACKER_LOG = '1'; $env:PACKER_LOG_PATH = $log
+    # Packer can't say why it never reaches WinRM, and deletes the VM when it gives up (issue #36).
+    Write-Host ("If Packer waits at ""Waiting for WinRM"" for more than ~30 min: open VM $stage's console in Proxmox (node $node), " +
+        "run ipconfig, and read C:\Windows\Temp\build-bootstrap.log. Do it before the 2 h timeout, because Packer deletes the VM on failure.")
     & packer build -on-error=cleanup .
     if ($LASTEXITCODE -ne 0) { throw "packer build failed; nothing changed$(if ($previous) { " ($($previous.name) is still current)" }). Log: $log" }
 } finally {

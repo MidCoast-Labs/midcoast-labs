@@ -18,6 +18,32 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261202-01 (compatibility 1.8): a template build that can't reach WinRM says why
+
+Needs: nothing (`git pull`). It takes effect on the next template build; existing
+templates and `site.yaml` don't change.
+
+Fixed:
+- **A build that hangs at "Waiting for WinRM" with no IP address now says why**, in the
+  build VM's `C:\Windows\Temp\build-bootstrap.log` (issue
+  [GH#36](https://github.com/MidCoast-Labs/midcoast-labs/issues/36)). Packer finds the VM's
+  address through the QEMU guest agent, so a build VM that reaches the desktop can still
+  leave Packer waiting for 2 hours, with nothing to say which of three causes it is.
+  `build-bootstrap.ps1` now checks each:
+  - **no network adapter** (the NetKVM driver from the VirtIO ISO wasn't installed): it
+    waits up to 3 minutes for one, then stops with a message naming the driver folder;
+  - **no DHCP lease on the lab bridge** (the build VM is the only lab VM that relies on the
+    router's DHCP; MGMT-00 is static): it waits up to 5 minutes for an address that isn't
+    `169.254.*`, then writes a **warning** and carries on, so a late lease still works;
+    `ipconfig /all` goes into the log either way;
+  - **no guest agent**: the VirtIO guest tools installer's exit code is checked (0 or 3010),
+    and the `QEMU-GA` service must exist; it is set to Automatic and started.
+  The whole script runs in `try`/`catch`/`finally`, so the log always ends with
+  `BUILD BOOTSTRAP FAILED: <reason>` when it stopped early, and the transcript is closed.
+- **`Build-LabTemplate.ps1` prints where to look** just before `packer build`: the staging
+  VM's ID and node, `ipconfig`, and the bootstrap log, to check before the 2-hour timeout,
+  since Packer deletes the VM when it gives up.
+
 ## LAB-261202-00 (compatibility 1.8): a rejected Proxmox token says which one, and how to fix it
 
 Needs: nothing (`git pull`). `site.yaml`, the vault's format and the ledger don't change.
