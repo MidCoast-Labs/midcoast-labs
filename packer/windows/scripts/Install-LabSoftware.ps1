@@ -17,6 +17,27 @@ $ProgressPreference    = 'SilentlyContinue'
 $work = 'C:\Windows\Temp\lab-software'
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 
+# Network calls get 3 attempts, 5 s then 15 s apart; HTTP 4xx isn't retried. The same
+# rule as the MGMT toolchain (platform/roles/mgmt-tools.ps1), copied because this script
+# runs on its own during the build, without the orchestration modules.
+$retryWaits = @(5, 15)
+function Invoke-WithRetry([string] $What, [scriptblock] $Action, [scriptblock] $BeforeRetry) {
+    for ($attempt = 1; ; $attempt++) {
+        try { & $Action; return }
+        catch {
+            $status = if ($_.Exception.Response) { [int] $_.Exception.Response.StatusCode } else { 0 }
+            if (($status -ge 400 -and $status -lt 500) -or $attempt -gt $retryWaits.Count) {
+                Write-Host "$What failed after $attempt attempt(s)"
+                throw
+            }
+            $waitSec = $retryWaits[$attempt - 1]
+            Write-Host "$What failed (attempt $attempt/$($retryWaits.Count + 1)): $($_.Exception.Message); retrying in $waitSec s"
+            Start-Sleep -Seconds $waitSec
+            if ($BeforeRetry) { & $BeforeRetry }
+        }
+    }
+}
+
 function Install-Msi([string] $Path, [string[]] $Properties = @()) {
     $log  = "$Path.log"
     $msiArgs = @('/i', "`"$Path`"", '/qn', '/norestart', '/l*v', "`"$log`"") + $Properties
@@ -37,7 +58,7 @@ function Get-PwshMsiAsset($Release) {
 $version = $env:LAB_PWSH_VERSION
 if (-not $version -or $version -eq 'latest') {
     # Assigned before piping: Invoke-RestMethod writes a JSON array as one object.
-    $all    = Invoke-RestMethod -Uri "$api`?per_page=50" -Headers $headers -UseBasicParsing
+    $all    = Invoke-WithRetry -What 'Lookup of PowerShell releases' -Action { Invoke-RestMethod -Uri "$api`?per_page=50" -Headers $headers -UseBasicParsing }
     $stable = @($all | Where-Object { -not $_.draft -and -not $_.prerelease -and ($_.tag_name.TrimStart('v') -as [version]) } |
         Sort-Object { [version] $_.tag_name.TrimStart('v') } -Descending)
     $release = $stable | Where-Object { Get-PwshMsiAsset $_ } | Select-Object -First 1
@@ -48,7 +69,7 @@ if (-not $version -or $version -eq 'latest') {
     }
 } else {
     try {
-        $release = Invoke-RestMethod -Uri "$api/tags/v$version" -Headers $headers -UseBasicParsing
+        $release = Invoke-WithRetry -What "Lookup of PowerShell v$version" -Action { Invoke-RestMethod -Uri "$api/tags/v$version" -Headers $headers -UseBasicParsing }
     } catch {
         throw "PowerShell $version isn't a release on GitHub (software_versions.powershell in lab.yaml): $($_.Exception.Message)"
     }
@@ -59,7 +80,9 @@ if (-not $version -or $version -eq 'latest') {
 $asset   = Get-PwshMsiAsset $release
 $version = $release.tag_name.TrimStart('v')
 $pwshMsi = Join-Path $work $asset.name
-Invoke-WebRequest -UseBasicParsing -OutFile $pwshMsi -Uri $asset.browser_download_url
+Invoke-WithRetry -What "Download of $($asset.name)" `
+    -Action { Invoke-WebRequest -UseBasicParsing -OutFile $pwshMsi -Uri $asset.browser_download_url } `
+    -BeforeRetry { Remove-Item -LiteralPath $pwshMsi -Force -ErrorAction SilentlyContinue }
 # GitHub publishes each asset's SHA-256 (older assets have none).
 if ($asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
     $hash = (Get-FileHash -Algorithm SHA256 -Path $pwshMsi).Hash
@@ -74,7 +97,9 @@ Write-Host "Installed PowerShell $version"
 $channel = if ($env:LAB_CBI_CHANNEL) { $env:LAB_CBI_CHANNEL } else { 'stable' }
 $cbiName = if ($channel -eq 'stable') { 'CloudbaseInitSetup_Stable_x64.msi' } else { 'CloudbaseInitSetup_x64.msi' }
 $cbiMsi  = Join-Path $work $cbiName
-Invoke-WebRequest -UseBasicParsing -OutFile $cbiMsi -Uri "https://cloudbase.it/downloads/$cbiName"
+Invoke-WithRetry -What "Download of $cbiName" `
+    -Action { Invoke-WebRequest -UseBasicParsing -OutFile $cbiMsi -Uri "https://cloudbase.it/downloads/$cbiName" } `
+    -BeforeRetry { Remove-Item -LiteralPath $cbiMsi -Force -ErrorAction SilentlyContinue }
 # Configuration files are replaced by Packer after install.
 Install-Msi $cbiMsi @('RUN_SERVICE_AS_LOCAL_SYSTEM=1', 'USERNAME=Administrator', 'INJECTMETADATAPASSWORD=FALSE', 'LOGGINGSERIALPORTNAME=')
 

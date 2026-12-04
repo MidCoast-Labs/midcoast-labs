@@ -18,6 +18,35 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261204-01 (compatibility 1.8): downloads and module installs retry before giving up
+
+Needs: nothing (`git pull`). It takes effect on the next run of `Install-MgmtTools.ps1`,
+the next MGMT bootstrap, Tailscale install and template build; existing machines,
+templates and `site.yaml` don't change.
+
+Fixed:
+- **One dropped download no longer stops the MGMT toolchain** (issue
+  [GH#39](https://github.com/MidCoast-Labs/midcoast-labs/issues/39)). `Install-MgmtTools.ps1`
+  stopped at the Git download with `The decryption operation failed` (a TLS stream broken
+  partway through), and a MGMT rotation's bootstrap stopped when the PowerShell Gallery
+  answered `502 (Bad Gateway)`; in both cases a second run worked. Every network call in
+  `platform/roles/mgmt-tools.ps1` now gets **3 attempts, 5 s and then 15 s apart**:
+  - every download (PowerShell, Git, Terraform, Packer and their SHA256SUMS, VS Code, the
+    VC++ runtime, KeePassXC, the ADK), deleting a partial file before the next try;
+  - the release lookups on GitHub and HashiCorp before them;
+  - each PowerShell module install (`Install-PSResource`).
+
+  Each retry is logged (`download of Git-….exe failed (attempt 1/3): …; retrying in 5 s`),
+  and the last failure says which download or module it was, with the original error.
+  An HTTP 4xx (a version pin that doesn't exist, a GitHub rate limit) isn't retried, so it
+  still fails at once with the same message.
+- **An installer that exits with 1618** ("another installation is in progress", e.g.
+  Windows Update on a fresh machine) is run again after the same waits. Every other exit
+  code fails as before.
+- **The same download retry** in the template build (`Install-LabSoftware.ps1`: the
+  PowerShell 7 and Cloudbase-Init MSIs and the release lookup) and in the Tailscale
+  install (`Install-LabTailscale`).
+
 ## LAB-261204-00 (compatibility 1.8): runbook step 7 shows the borrowing skip before the build commands
 
 Needs: nothing (`git pull`); re-generate the site kit (`./setup/New-LabSiteKit.ps1`) for

@@ -50,6 +50,29 @@ function Write-Step([string] $Message) {
     else { Write-Host $Message }
 }
 
+# Network calls get 3 attempts, 5 s then 15 s apart: a TLS stream that breaks
+# mid-download ("The decryption operation failed") or a 5xx clears on a second try.
+# HTTP 4xx isn't retried (a wrong pin, a GitHub rate limit): it fails at once.
+# Windows PowerShell 5.1 has no -MaximumRetryCount, so the retry is written here.
+$retryWaits = @(5, 15)
+
+function Invoke-WithRetry([string] $What, [scriptblock] $Action, [scriptblock] $BeforeRetry) {
+    for ($attempt = 1; ; $attempt++) {
+        try { & $Action; return }
+        catch {
+            $status = if ($_.Exception.Response) { [int] $_.Exception.Response.StatusCode } else { 0 }
+            if (($status -ge 400 -and $status -lt 500) -or $attempt -gt $retryWaits.Count) {
+                Write-Step "  $What failed after $attempt attempt(s)"
+                throw
+            }
+            $waitSec = $retryWaits[$attempt - 1]
+            Write-Step "  $What failed (attempt $attempt/$($retryWaits.Count + 1)): $($_.Exception.Message); retrying in $waitSec s"
+            Start-Sleep -Seconds $waitSec
+            if ($BeforeRetry) { & $BeforeRetry }
+        }
+    }
+}
+
 function Get-Version([string] $Name) {
     $v = $null
     if ($Versions -is [hashtable]) { $v = $Versions[$Name] } elseif ($Versions) { $v = $Versions.$Name }
@@ -58,18 +81,30 @@ function Get-Version([string] $Name) {
 
 function Save-Download([string] $Uri, [string] $FileName) {
     $out = Join-Path $work $FileName
-    Invoke-WebRequest -Uri $Uri -OutFile $out -UseBasicParsing -Headers $ua
+    # A partial file is deleted before the next attempt.
+    Invoke-WithRetry -What "download of $FileName" `
+        -Action { Invoke-WebRequest -Uri $Uri -OutFile $out -UseBasicParsing -Headers $ua } `
+        -BeforeRetry { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
     $out
 }
 
+# 1618 (another installation is in progress, e.g. Windows Update on a fresh
+# machine) gets the same waits as a download; every other failure is fatal.
 function Invoke-Installer([string] $FilePath, [string[]] $Arguments, [int[]] $OkCodes = @(0, 3010)) {
-    $p = Start-Process -FilePath $FilePath -ArgumentList $Arguments -Wait -PassThru
-    if ($OkCodes -notcontains $p.ExitCode) { throw "$(Split-Path $FilePath -Leaf) exited with $($p.ExitCode)." }
+    $name = Split-Path $FilePath -Leaf
+    for ($attempt = 1; ; $attempt++) {
+        $p = Start-Process -FilePath $FilePath -ArgumentList $Arguments -Wait -PassThru
+        if ($OkCodes -contains $p.ExitCode) { return }
+        if ($p.ExitCode -ne 1618 -or $attempt -gt $retryWaits.Count) { throw "$name exited with $($p.ExitCode)." }
+        $waitSec = $retryWaits[$attempt - 1]
+        Write-Step "  $name exited with 1618 (another installation is in progress; attempt $attempt/$($retryWaits.Count + 1)); retrying in $waitSec s"
+        Start-Sleep -Seconds $waitSec
+    }
 }
 
 function Get-GitHubAsset([string] $Repo, [string] $Version, [string] $Pattern) {
     $uri = if ($Version -eq 'latest') { "https://api.github.com/repos/$Repo/releases/latest" } else { "https://api.github.com/repos/$Repo/releases/tags/$Version" }
-    $rel = Invoke-RestMethod -Uri $uri -UseBasicParsing -Headers $ua
+    $rel = Invoke-WithRetry -What "lookup of $Repo $Version" -Action { Invoke-RestMethod -Uri $uri -UseBasicParsing -Headers $ua }
     $asset = @($rel.assets | Where-Object { $_.name -match $Pattern })[0]
     if (-not $asset) { throw "No asset matching '$Pattern' in $Repo $($rel.tag_name). Assets: $(@($rel.assets | ForEach-Object name) -join ', ')" }
     [pscustomobject]@{ Tag = $rel.tag_name; Name = $asset.name; Url = $asset.browser_download_url }
@@ -90,7 +125,7 @@ function Get-PwshMsiRelease([string] $Version) {
     $headers = $ua + @{ Accept = 'application/vnd.github+json' }
     if (-not $Version -or $Version -eq 'latest') {
         # Assigned before piping: Invoke-RestMethod writes a JSON array as one object.
-        $all    = Invoke-RestMethod -Uri "$api`?per_page=50" -Headers $headers -UseBasicParsing
+        $all    = Invoke-WithRetry -What 'lookup of PowerShell releases' -Action { Invoke-RestMethod -Uri "$api`?per_page=50" -Headers $headers -UseBasicParsing }
         $stable = @($all | Where-Object { -not $_.draft -and -not $_.prerelease -and (([string] $_.tag_name).TrimStart('v') -as [version]) } |
             Sort-Object { [version] ([string] $_.tag_name).TrimStart('v') } -Descending)
         $release = $stable | Where-Object { Get-PwshMsiAsset $_ } | Select-Object -First 1
@@ -101,7 +136,7 @@ function Get-PwshMsiRelease([string] $Version) {
         }
     } else {
         try {
-            $release = Invoke-RestMethod -Uri "$api/tags/v$Version" -Headers $headers -UseBasicParsing
+            $release = Invoke-WithRetry -What "lookup of PowerShell v$Version" -Action { Invoke-RestMethod -Uri "$api/tags/v$Version" -Headers $headers -UseBasicParsing }
         } catch {
             throw "PowerShell $Version isn't a release on GitHub (MGMT software_versions.powershell in lab.yaml): $($_.Exception.Message)"
         }
@@ -126,7 +161,7 @@ function Install-HashiCorpTool([string] $Name) {
     if (Test-Path $exe) { Write-Step "  $Name already installed"; return }
     $v = Get-Version $Name
     if ($v -eq 'latest') {
-        $v = (Invoke-RestMethod -Uri "https://checkpoint-api.hashicorp.com/v1/check/$Name" -UseBasicParsing -Headers $ua).current_version
+        $v = (Invoke-WithRetry -What "lookup of the latest $Name" -Action { Invoke-RestMethod -Uri "https://checkpoint-api.hashicorp.com/v1/check/$Name" -UseBasicParsing -Headers $ua }).current_version
     }
     $zipName = "${Name}_${v}_windows_amd64.zip"
     $base    = "https://releases.hashicorp.com/$Name/$v"
@@ -252,7 +287,17 @@ if (-not $gallery) { Register-PSResourceRepository -PSGallery -Trusted }
 elseif (-not $gallery.Trusted) { Set-PSResourceRepository -Name PSGallery -Trusted }
 foreach ($m in 'powershell-yaml', 'Microsoft.PowerShell.SecretManagement', 'SecretManagement.KeePass') {
     if (-not (Get-InstalledPSResource -Name $m -Scope AllUsers -ErrorAction SilentlyContinue)) {
-        Install-PSResource -Name $m -Scope AllUsers -TrustRepository
+        # 3 attempts, 5 s then 15 s apart (the Gallery can answer 502). Any error is
+        # retried: the names are fixed, so "not found" isn't expected.
+        $waits = @(5, 15)
+        for ($attempt = 1; ; $attempt++) {
+            try { Install-PSResource -Name $m -Scope AllUsers -TrustRepository; break }
+            catch {
+                if ($attempt -gt $waits.Count) { throw ('Install of module ' + $m + ' failed after ' + $attempt + ' attempts: ' + $_.Exception.Message) }
+                Write-Output ('install of ' + $m + ' failed (attempt ' + $attempt + '/' + ($waits.Count + 1) + '): ' + $_.Exception.Message + '; retrying in ' + $waits[$attempt - 1] + ' s')
+                Start-Sleep -Seconds $waits[$attempt - 1]
+            }
+        }
         Write-Output ('installed ' + $m)
     } else { Write-Output ($m + ' already installed') }
 }
