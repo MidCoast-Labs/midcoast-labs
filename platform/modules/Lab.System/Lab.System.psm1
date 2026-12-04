@@ -403,6 +403,28 @@ function Get-LabTailscaleStatus {
     try { ($out -join "`n") | ConvertFrom-Json } catch { $null }
 }
 
+function Invoke-LabWithRetry {
+    # Private (not exported). Runs -Action up to 3 times, 5 s then 15 s apart, for
+    # network calls that can fail once and then work (a TLS stream broken mid-download,
+    # a 5xx). HTTP 4xx isn't retried. -BeforeRetry runs before each new attempt (e.g.
+    # to delete a partial download). The last error is rethrown unchanged.
+    param([string] $What, [scriptblock] $Action, [scriptblock] $BeforeRetry)
+    $waits = @(5, 15)
+    for ($attempt = 1; ; $attempt++) {
+        try { & $Action; return }
+        catch {
+            $status = if ($_.Exception.Response) { [int] $_.Exception.Response.StatusCode } else { 0 }
+            if (($status -ge 400 -and $status -lt 500) -or $attempt -gt $waits.Count) {
+                Write-LabLog "$What failed after $attempt attempt(s)" -Level Warn
+                throw
+            }
+            Write-LabLog "$What failed (attempt $attempt/$($waits.Count + 1)): $($_.Exception.Message); retrying in $($waits[$attempt - 1]) s" -Level Warn
+            Start-Sleep -Seconds $waits[$attempt - 1]
+            if ($BeforeRetry) { & $BeforeRetry }
+        }
+    }
+}
+
 function Install-LabTailscale {
     # Installs Tailscale and joins this machine to the tailnet with -AuthKey.
     #   --unattended         runs without anyone signed in
@@ -429,7 +451,9 @@ function Install-LabTailscale {
     if (-not (Test-Path $exe)) {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $msi = Join-Path $env:TEMP 'tailscale-setup.msi'
-        Invoke-WebRequest -Uri $MsiUri -OutFile $msi -UseBasicParsing
+        Invoke-LabWithRetry -What 'Download of the Tailscale installer' `
+            -Action { Invoke-WebRequest -Uri $MsiUri -OutFile $msi -UseBasicParsing } `
+            -BeforeRetry { Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue }
         $p = Start-Process -FilePath msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart TS_UNATTENDEDMODE=always" -Wait -PassThru
         Remove-Item -Path $msi -Force -ErrorAction SilentlyContinue
         if ($p.ExitCode -notin 0, 3010) { throw "Tailscale installer failed (exit $($p.ExitCode))." }
