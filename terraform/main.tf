@@ -31,6 +31,9 @@ locals {
       slot          = try(i.slot, null)
       def           = local.role_defs[i.role]
       template_vmid = try(i.template_vmid, null)
+      # The Proxmox VM name (<hostname>.<site slug>), recorded when the instance
+      # was allocated; instances from before it was recorded keep their hostname.
+      display_name = try(i.display_name, i.name)
       # Recorded per instance when it was allocated, so changing the site's
       # clone_mode only affects new VMs (changing it would replace a VM).
       linked = lower(try(i.clone_mode, local.site_mode)) == "linked"
@@ -42,7 +45,7 @@ locals {
 resource "proxmox_virtual_environment_vm" "server" {
   for_each = local.vms
 
-  name        = each.key
+  name        = each.value.display_name
   node_name   = local.pve.node
   vm_id       = each.value.vmid
   pool_id     = local.pve.pool
@@ -109,7 +112,9 @@ resource "proxmox_virtual_environment_vm" "server" {
     model  = "virtio"
   }
 
-  # Config drive for Cloudbase-Init: hostname (from the VM name) only.
+  # Config drive for Cloudbase-Init: hostname only. Proxmox takes it from the VM
+  # name, up to the first dot, so DC-261204-00.<site slug> still names the guest
+  # DC-261204-00 (the precondition below keeps the hostname as the first label).
   initialization {
     datastore_id = local.pve.storage.virtual_machines
     interface    = "ide2"
@@ -125,6 +130,10 @@ resource "proxmox_virtual_environment_vm" "server" {
     precondition {
       condition     = length(each.key) <= local.inv.naming.max_length
       error_message = "Hostname ${each.key} exceeds ${local.inv.naming.max_length} characters."
+    }
+    precondition {
+      condition     = each.value.display_name == each.key || startswith(each.value.display_name, "${each.key}.")
+      error_message = "${each.key} has display_name ${each.value.display_name} in the ledger; it must be the hostname or start with '${each.key}.' (Proxmox gives the guest the part before the first dot as its hostname)."
     }
     precondition {
       condition     = each.value.template_vmid != null

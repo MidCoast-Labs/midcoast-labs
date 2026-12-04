@@ -446,6 +446,20 @@ and slots, not hostnames. A DC's actual hostname is generated, e.g. `DC-261022-0
 The hand-built first MGMT keeps the fixed name `MGMT-00`; every pipeline-built
 machine uses the generated format.
 
+The **Proxmox VM name** adds the site slug (`site.name`, lower case, `[a-z0-9-]`), so
+labs sharing a cluster can be told apart in the tree:
+
+```text
+DC-261022-00.example-lab
+```
+
+It is for display only: the computer name is unchanged (`DC-261022-00`), because Proxmox
+hands the guest only the part before the first dot, and a hostname only has to be unique
+within its own AD domain. The ledger records it per instance (`display_name`) when the
+instance is allocated, so a VM keeps the name it was built with; VMs allocated before
+LAB-261204-03 have no `display_name`, keep their hostname as their VM name, and get the
+new name when they are next rotated. `MGMT-00` keeps its name until it is rotated.
+
 The build date becomes part of operational metadata and allows rebuilt systems to be distinguished from previous deployments.
 
 ---

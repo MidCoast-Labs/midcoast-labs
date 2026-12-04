@@ -86,7 +86,7 @@ function Save-LabLedger {
     ) -join "`n"
     $ordered = foreach ($i in $Instances) {
         $h = [ordered]@{}
-        foreach ($k in 'name', 'role', 'origin', 'sequence', 'build_date', 'slot', 'vmid', 'ipv4', 'template_vmid', 'template_owner', 'clone_mode', 'state', 'dc_mode', 'replaces', 'created_utc', 'updated_utc') {
+        foreach ($k in 'name', 'display_name', 'role', 'origin', 'sequence', 'build_date', 'slot', 'vmid', 'ipv4', 'template_vmid', 'template_owner', 'clone_mode', 'state', 'dc_mode', 'replaces', 'created_utc', 'updated_utc') {
             $v = $i.$k
             if ($null -ne $v -and "$v" -ne '') { $h[$k] = $v }
         }
@@ -329,6 +329,11 @@ function New-LabInstance {
     }
     $inst.name = New-LabHostname -Role $Role -BuildDate $stamp -Sequence $inst.sequence `
         -Format $Inventory.naming.format -MaxLength ([int] $Inventory.naming.max_length)
+    # The Proxmox VM name, for display only: <hostname>.<site slug>, so labs that
+    # share a cluster can be told apart in the tree. The computer name stays
+    # `name`: Proxmox hands the guest only the part before the first dot. Recorded
+    # once, like clone_mode below, so existing VMs keep the name they were built with.
+    $inst.display_name = "$($inst.name).$($Inventory.proxmox.site_slug)"
     # Pin the template version: the VM stays a (linked) clone of exactly this
     # template, even after a newer version is built.
     $current = Get-LabCurrentTemplate -Family $def.template -Inventory $Inventory

@@ -18,6 +18,29 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261204-03 (compatibility 1.8): a guest's Proxmox name says which lab it belongs to
+
+Needs: nothing (`git pull`). Each machine built from this release gets the new Proxmox
+name; existing VMs keep theirs until they are next rotated, and `MGMT-00` keeps its name
+until its rotation. **CERT: update to 0.7.1 first** (or together): an older CERT refuses a
+VM whose Proxmox name isn't its hostname.
+
+Changed (issue [GH#42](https://github.com/MidCoast-Labs/midcoast-labs/issues/42)):
+- **A VM's Proxmox name is now `<hostname>.<site slug>`**, e.g.
+  `DC-261204-00.example-lab`. Before, it was just the hostname, so several labs on one
+  cluster showed DCs with names of the same form and nothing said which lab each was
+  part of. Only the display name changes: the computer name is still `DC-261204-00`.
+  Proxmox gives the guest's config drive only the part of the VM name before the first
+  dot as its hostname (the rest becomes the FQDN), which is why it's a suffix after a dot
+  and not a prefix.
+- **The ledger records it**: `New-LabInstance` writes `display_name` on each new instance,
+  like `clone_mode`, so changing the site name later never renames (or rebuilds) an
+  existing VM. Terraform uses `display_name` when an instance has one and the hostname
+  otherwise, so a plan against an existing ledger shows no changes; it refuses a
+  `display_name` whose first label isn't the hostname.
+- **`Test-LabInventory.ps1`** reports a `display_name` that isn't `<name>.<this site's
+  slug>` (`LedgerName`), e.g. a ledger copied from another site.
+
 ## LAB-261204-02 (compatibility 1.8): Phase 1 -PlanOnly ends with a summary, and Phase 1 asks before it builds
 
 Needs: nothing (`git pull`); re-generate the site kit (`./setup/New-LabSiteKit.ps1`) for

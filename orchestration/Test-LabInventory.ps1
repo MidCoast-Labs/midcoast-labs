@@ -596,6 +596,11 @@ foreach ($i in $ledger) {
     try {
         $expected = New-LabHostname -Role $i.role -BuildDate $i.build_date -Sequence $i.sequence -Format $inv.naming.format -MaxLength $max
         if ($expected -ne $i.name) { Add-Finding 'Error' 'LedgerName' "Ledger name $($i.name) should be $expected." }
+        # display_name (the Proxmox VM name) is recorded from LAB-261204-03 on;
+        # older instances have none and keep their hostname as the VM name.
+        if ($null -ne $i.display_name -and "$($i.display_name)" -cne "$($i.name).$($inv.proxmox.site_slug)") {
+            Add-Finding 'Error' 'LedgerName' "Ledger instance $($i.name) has display_name '$($i.display_name)'; it should be $($i.name).$($inv.proxmox.site_slug) (hostname.site slug). Is instances.yaml from another site?"
+        }
     } catch { Add-Finding 'Error' 'LedgerName' "Ledger instance $($i.name): $($_.Exception.Message)" }
 }
 
