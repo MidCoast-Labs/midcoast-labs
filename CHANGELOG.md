@@ -18,6 +18,32 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261204-02 (compatibility 1.8): Phase 1 -PlanOnly ends with a summary, and Phase 1 asks before it builds
+
+Needs: nothing (`git pull`); re-generate the site kit (`./setup/New-LabSiteKit.ps1`) for
+the new RUNBOOK.md. A Phase 1 run that would create something now waits for an answer:
+add `-Yes` to any script or scheduled run that calls it unattended.
+
+Changed (issue [GH#41](https://github.com/MidCoast-Labs/midcoast-labs/issues/41)):
+- **`Invoke-LabPhase.ps1 -Phase 1 -PlanOnly` on a new lab ends with its own summary.** It
+  used to stop on Terraform's "You didn't use the -out option to save this plan" note,
+  which reads like a warning and doesn't say whether the plan was good. It now works as
+  on a deployed lab: it lists the changes (`  ...: create`), runs the same safety check an
+  apply runs, and ends on `Plan only: nothing was created or kept. N change(s); an apply
+  would accept them.` with the command to build. A plan an apply would refuse now fails
+  (non-zero exit). Terraform prints "Saved the plan to <temp file>" instead of the note;
+  that file is deleted again.
+- **`Invoke-LabPhase.ps1 -Phase 1` asks before it applies.** After the plan and the safety
+  check, it lists the changes and asks `Plan made at <time>: N change(s), checked as
+  safe. Type 'yes' to apply it`. Anything else stops the run (non-zero exit) before
+  anything is created; the DCs it allocated stay in the ledger and the next run reuses
+  them. A plan with no changes (e.g. `-Retry` once the VMs exist) isn't asked about.
+  New switch **`-Yes`** applies without asking. Rotations don't ask.
+- The `-PlanOnly` plan isn't saved for a later run to apply: it's made against a
+  temporary ledger, Terraform rejects a saved plan once state has changed, and the safety
+  check is meant to run just before the apply. The question is asked about the plan that
+  is then applied.
+
 ## LAB-261204-01 (compatibility 1.8): downloads and module installs retry before giving up
 
 Needs: nothing (`git pull`). It takes effect on the next run of `Install-MgmtTools.ps1`,

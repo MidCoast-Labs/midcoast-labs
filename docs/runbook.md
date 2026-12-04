@@ -249,6 +249,9 @@ after a while). To unlock it ahead of time: `Unlock-SecretVault -Name {{vault.na
    ./orchestration/Invoke-LabPhase.ps1 -Phase 1 # two DCs, about an hour
    git -C site add instances.yaml; git -C site commit -m "Phase 1"
    ```
+   `-PlanOnly` lists the two DCs it would create and ends with a summary; nothing is
+   created. The real run plans again, lists the changes and asks you to type `yes`
+   before it clones the DCs (`-Yes` skips the question).
 
 ## 8. Join {{mgmt00.name}} to the domain
 
