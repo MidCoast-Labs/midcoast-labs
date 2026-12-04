@@ -591,6 +591,15 @@ function ConvertFrom-LabPlanJson {
     $plan
 }
 
+function Get-LabPlanChanges {
+    # The resource changes in a parsed plan that do something (not no-op / read).
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Plan)
+    # A plan without resource_changes (nothing in state or config) has none.
+    @(@($Plan.resource_changes) | Where-Object {
+        $a = @($_.change.actions); $_ -and $a -notcontains 'no-op' -and $a -notcontains 'read' })
+}
+
 function Invoke-LabTerraform {
     [CmdletBinding()]
     param(
@@ -605,7 +614,10 @@ function Invoke-LabTerraform {
         [switch] $IgnoreHandoverLock,
         # apply: the instance names this run expects Terraform to destroy. Any
         # other delete or replace refuses the whole plan.
-        [string[]] $AllowDelete = @()
+        [string[]] $AllowDelete = @(),
+        # apply: show the checked plan and apply only if the user types yes.
+        # Only Phase 1 passes it; rotations don't ask.
+        [switch] $ConfirmPlan
     )
     if ($Command -eq 'apply' -and -not $IgnoreHandoverLock) { Assert-LabNotHandedOver -Inventory $Inventory }
     Export-LabResolvedInventory -Inventory $Inventory
@@ -648,6 +660,16 @@ function Invoke-LabTerraform {
                     if ($LASTEXITCODE -ne 0) { throw "terraform plan failed (exit $LASTEXITCODE)." }
                     $plan = ConvertFrom-LabPlanJson -PlanFile $planFile
                     Assert-LabSafePlan -Plan $plan -AllowDelete $AllowDelete
+                    if ($ConfirmPlan) {
+                        # After the safety check: the user is only asked about a plan an apply
+                        # would accept. No changes (e.g. -Retry once the VMs exist): no question.
+                        $changes = @(Get-LabPlanChanges -Plan $plan)
+                        if ($changes.Count -gt 0) {
+                            $changes | ForEach-Object { Write-Host ("  {0}: {1}" -f $_.address, (@($_.change.actions) -join '+')) }
+                            $answer = Read-Host ("Plan made at {0}: {1} change(s), checked as safe. Type 'yes' to apply it" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $changes.Count)
+                            if ($answer -ne 'yes') { throw 'Not applied: the plan was not accepted. Nothing was created. Re-run the same command to plan again (the allocated DCs are kept and reused); -PlanOnly shows the plan without asking, -Yes applies without asking.' }
+                        }
+                    }
                     & terraform apply -input=false -no-color $planFile
                 } finally {
                     Remove-Item $planFile -Force -ErrorAction SilentlyContinue
@@ -1727,6 +1749,6 @@ Export-ModuleMember -Function Get-LabRepoRoot, Get-LabInventoryPath, Get-LabSite
     New-LabPayloadArchive, Publish-LabPayload, Get-LabGuestState, Wait-LabBootstrap, Get-LabValidationReport,
     Invoke-LabRemoteValidation, Write-LabReport, Write-LabCommitHint,
     Get-LabMgmtDefinition, Get-LabHandoverLock, Get-LabCertLock, Assert-LabNotHandedOver, Assert-LabSafePlan,
-    Register-LabInitialInstances, Remove-LabInstance, ConvertFrom-LabPlanJson, Get-LabPveToken, Get-LabVaultReplaceCommand, Get-LabNodeSecretsFile, Stop-LabPveVm, Remove-LabPveVm,
+    Register-LabInitialInstances, Remove-LabInstance, ConvertFrom-LabPlanJson, Get-LabPlanChanges, Get-LabPveToken, Get-LabVaultReplaceCommand, Get-LabNodeSecretsFile, Stop-LabPveVm, Remove-LabPveVm,
     Deploy-LabInstance, New-LabMetadata, Get-LabGuestCredentials, Add-LabTailscaleSecret, Disconnect-LabGuestTailscale,
     Copy-LabFileToSession, Send-LabFolder, Get-LabCertRunsPath, Get-LabCertHandover, Send-LabHandover, Clear-LabHandoverTarget, Test-LabHandoverComplete, Set-LabHandoverLock, Remove-LabHandoverLock, Remove-LabComputerRecords

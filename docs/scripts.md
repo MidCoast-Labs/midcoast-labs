@@ -184,7 +184,9 @@ Runs: PowerShell 7.
 
 Phase 1 (ActiveDirectory) builds the forest from nothing:
   1. Validate inventory; allocate two DC instances in the ledger (slots A, B).
-  2. terraform apply: clone both VMs from WIN2022-TEMPLATE.
+  2. Terraform: plan, check the plan is safe, show the changes and ask;
+     apply (clone both VMs from WIN2022-TEMPLATE) only on 'yes'.
+     -Yes applies without asking. A plan with no changes isn't asked about.
   3. First DC: push platform + metadata (dc_mode=forest) + secrets; wait;
      gate on its validation report (Critical = stop).
   4. Second DC: same, dc_mode=replica, replicating from the first.
@@ -198,9 +200,11 @@ a DC whose bootstrap failed, from the stage that failed. If every DC is
 already active (e.g. only the final validation failed), -Retry re-runs
 step 5 alone.
 
-On a deployed lab, -PlanOnly plans against the real ledger and reports
-'No changes' or lists the changes. If an apply would refuse the plan, it
-fails (non-zero exit). Run it after taking a release.
+-PlanOnly shows the plan, lists the changes and ends with a summary; it
+fails (non-zero exit) if an apply would refuse the plan. On a new lab it
+plans against a temporary ledger; on a deployed lab, against the real one
+('No changes' or the list). Nothing is created or saved. Run it before the
+first build and after taking a release.
 
 Phases 2 and 3 are not implemented yet.
 
@@ -208,12 +212,14 @@ Phases 2 and 3 are not implemented yet.
 |---|---|---|---|
 | `-Phase <1 | 2 | 3>` | yes |  |  |
 | `-Retry` |  |  |  |
-| `-PlanOnly` |  |  | Show the Terraform plan and stop; on a deployed lab, fail if an apply would refuse it. |
+| `-PlanOnly` |  |  | Show the Terraform plan and a summary, and stop; fail if an apply would refuse it. |
+| `-Yes` |  |  | Apply the plan without asking (unattended or scripted runs). |
 
 ```powershell
 ./orchestration/Invoke-LabPhase.ps1 -Phase 1
 ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -Retry
 ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly
+./orchestration/Invoke-LabPhase.ps1 -Phase 1 -Yes
 ```
 
 ### `orchestration/Reset-LabLedger.ps1`

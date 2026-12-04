@@ -6,7 +6,9 @@
 .DESCRIPTION
     Phase 1 (ActiveDirectory) builds the forest from nothing:
       1. Validate inventory; allocate two DC instances in the ledger (slots A, B).
-      2. terraform apply: clone both VMs from WIN2022-TEMPLATE.
+      2. Terraform: plan, check the plan is safe, show the changes and ask;
+         apply (clone both VMs from WIN2022-TEMPLATE) only on 'yes'.
+         -Yes applies without asking. A plan with no changes isn't asked about.
       3. First DC: push platform + metadata (dc_mode=forest) + secrets; wait;
          gate on its validation report (Critical = stop).
       4. Second DC: same, dc_mode=replica, replicating from the first.
@@ -20,9 +22,11 @@
     already active (e.g. only the final validation failed), -Retry re-runs
     step 5 alone.
 
-    On a deployed lab, -PlanOnly plans against the real ledger and reports
-    'No changes' or lists the changes. If an apply would refuse the plan, it
-    fails (non-zero exit). Run it after taking a release.
+    -PlanOnly shows the plan, lists the changes and ends with a summary; it
+    fails (non-zero exit) if an apply would refuse the plan. On a new lab it
+    plans against a temporary ledger; on a deployed lab, against the real one
+    ('No changes' or the list). Nothing is created or saved. Run it before the
+    first build and after taking a release.
 
     Phases 2 and 3 are not implemented yet.
 
@@ -32,13 +36,17 @@
     ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -Retry
 .EXAMPLE
     ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly
+.EXAMPLE
+    ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -Yes
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [ValidateSet(1, 2, 3)] [int] $Phase,
     [switch] $Retry,
-    # Show the Terraform plan and stop; on a deployed lab, fail if an apply would refuse it.
-    [switch] $PlanOnly
+    # Show the Terraform plan and a summary, and stop; fail if an apply would refuse it.
+    [switch] $PlanOnly,
+    # Apply the plan without asking (unattended or scripted runs).
+    [switch] $Yes
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,8 +90,7 @@ try {
             Write-Host "`n-- Terraform (plan only, against the deployed lab)" -ForegroundColor Cyan
             Invoke-LabTerraform -Inventory $inv -Command init | Out-Host
             $plan = Invoke-LabTerraform -Inventory $inv -Command plan -Json   # prints the plan
-            $changes = @($plan.resource_changes | Where-Object {
-                $a = @($_.change.actions); $a -notcontains 'no-op' -and $a -notcontains 'read' })
+            $changes = @(Get-LabPlanChanges -Plan $plan)
             if ($changes.Count -eq 0) {
                 Write-Host 'No changes: Terraform agrees with the lab.' -ForegroundColor Green
                 return
@@ -140,11 +147,19 @@ try {
         Write-Host "`n-- Terraform" -ForegroundColor Cyan
         Invoke-LabTerraform -Inventory $inv -Command init | Out-Host
         if ($PlanOnly) {
-            try { Invoke-LabTerraform -Inventory $inv -Command plan -LedgerPath $planLedger | Out-Host }
+            # Plan to a temp file (deleted again), list the changes, run the apply's own
+            # safety check, and end with a verdict: the same as on a deployed lab.
+            try { $plan = Invoke-LabTerraform -Inventory $inv -Command plan -LedgerPath $planLedger -Json }   # prints the plan
             finally { if ($planLedger) { Remove-Item $planLedger -Force -ErrorAction SilentlyContinue } }
+            $changes = @(Get-LabPlanChanges -Plan $plan)
+            $changes | ForEach-Object { Write-Host ("  {0}: {1}" -f $_.address, (@($_.change.actions) -join '+')) }
+            try { Assert-LabSafePlan -Plan $plan }
+            catch { throw "$($changes.Count) change(s), and an apply would refuse this plan: $($_.Exception.Message)" }
+            Write-Host "Plan only: nothing was created or kept. $($changes.Count) change(s); an apply would accept them. To build: ./orchestration/Invoke-LabPhase.ps1 -Phase 1 (it plans again and asks before applying)." -ForegroundColor Yellow
             return
         }
-        Invoke-LabTerraform -Inventory $inv -Command apply | Out-Host
+        # Asks for 'yes' before applying a plan with changes, unless -Yes.
+        Invoke-LabTerraform -Inventory $inv -Command apply -ConfirmPlan:(-not $Yes) | Out-Host
         $tf = (Invoke-LabTerraform -Inventory $inv -Command output).servers.value
 
         # Secrets each DC mode needs (read from KeePass as each DC is deployed).
