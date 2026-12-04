@@ -18,6 +18,24 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261204-04 (compatibility 1.8): a guest session that drops during bootstrap no longer stops a rotation
+
+Needs: nothing (`git pull`). It takes effect on the next run that follows a guest's
+bootstrap; a rotation that stopped this way carries on with `-Stage Prepare -Retry`.
+
+Fixed (issue [GH#43](https://github.com/MidCoast-Labs/midcoast-labs/issues/43)):
+- **`Invoke-LabMgmtRotation.ps1 -Stage Prepare` stopped with "No valid sessions were
+  specified"** while following the new MGMT's bootstrap. `Connect-LabGuest` opens a
+  session and then runs two commands in it (the process execution policy, and the MAC
+  check); if the guest rebooted or WinRM restarted in between, `Invoke-Command` threw, and
+  the error ended the script instead of the next 30-second poll trying again. Those
+  commands now run in a `try`: a session that is no longer open counts as "not reachable
+  yet", and the caller polls again as it does for a guest that doesn't answer at all.
+  The bootstrap on the guest was never affected.
+- **A session that dropped during the MAC check was reported as a different machine**
+  ("answers, but it's a different machine"). It's now treated as not reachable yet, with
+  no warning; a real MAC mismatch still warns as before.
+
 ## LAB-261204-03 (compatibility 1.8): a guest's Proxmox name says which lab it belongs to
 
 Needs: nothing (`git pull`). Each machine built from this release gets the new Proxmox

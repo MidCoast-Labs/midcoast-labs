@@ -726,16 +726,30 @@ function Connect-LabGuest {
                 $s = New-PSSession -ComputerName $a -Port 5986 -UseSSL -Authentication Negotiate `
                     -Credential $c -SessionOption $script:SessionOption -ErrorAction Stop
             } catch { continue }
-            # Windows client editions default to the Restricted execution policy,
-            # which blocks Import-Module of the lab's modules in this session.
-            # Process scope: this session only; nothing on the machine changes.
-            Invoke-Command -Session $s -ScriptBlock {
-                Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue
-            } -ErrorAction SilentlyContinue
+            # A session can drop right after it opens: the guest is rebooting, or WinRM
+            # restarts during bootstrap. Invoke-Command then throws ("No valid sessions
+            # were specified"), which -ErrorAction doesn't stop. Treat it as not reachable
+            # yet: the caller tries again on its next poll.
+            $have = @()
+            try {
+                # Windows client editions default to the Restricted execution policy,
+                # which blocks Import-Module of the lab's modules in this session.
+                # Process scope: this session only; nothing on the machine changes.
+                Invoke-Command -Session $s -ScriptBlock {
+                    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue
+                } -ErrorAction SilentlyContinue
+                if ($want.Count -gt 0) {
+                    $have = @(Invoke-Command -Session $s -ScriptBlock {
+                        Get-NetAdapter -ErrorAction SilentlyContinue | ForEach-Object { ($_.MacAddress -replace '[-:]', '').ToUpperInvariant() }
+                    } -ErrorAction SilentlyContinue)
+                }
+            } catch { }
+            if ($s.State -ne 'Opened') {
+                # Dropped, not a different machine: no wrong-host warning, try the next address.
+                Remove-PSSession $s -ErrorAction SilentlyContinue
+                break
+            }
             if ($want.Count -eq 0) { return $s }
-            $have = @(Invoke-Command -Session $s -ScriptBlock {
-                Get-NetAdapter -ErrorAction SilentlyContinue | ForEach-Object { ($_.MacAddress -replace '[-:]', '').ToUpperInvariant() }
-            } -ErrorAction SilentlyContinue)
             if (@($have | Where-Object { $want -contains $_ }).Count -gt 0) { return $s }
             Remove-PSSession $s -ErrorAction SilentlyContinue
             if (-not $script:WrongHostWarned) { $script:WrongHostWarned = @{} }
