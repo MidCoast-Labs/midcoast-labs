@@ -18,6 +18,16 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261204-00 (compatibility 1.8): runbook step 7 shows the borrowing skip before the build commands
+
+Needs: nothing (`git pull`); re-generate the site kit (`./setup/New-LabSiteKit.ps1`) for
+the new RUNBOOK.md.
+
+Docs:
+- Runbook step 7 is split into pre-flight, templates and Phase 1, so a site that borrows
+  templates sees the skip before the build commands (issue
+  [GH#40](https://github.com/MidCoast-Labs/midcoast-labs/issues/40)).
+
 ## LAB-261202-01 (compatibility 1.8): a template build that can't reach WinRM says why
 
 Needs: nothing (`git pull`). It takes effect on the next template build; existing

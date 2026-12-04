@@ -221,31 +221,34 @@ after the domain join), then delete the file as the script says (`shred -u ...`)
 Pipeline scripts ask for the vault's master password when it's locked (a new window, or
 after a while). To unlock it ahead of time: `Unlock-SecretVault -Name {{vault.name}}`.
 
-## 7. Pre-flight, both templates, Phase 1
+## 7. Pre-flight, templates, Phase 1
 
-In PowerShell 7, from `{{repo.path}}`:
-
-```powershell
-./orchestration/Test-LabInventory.ps1        # lab.yaml + site.yaml
-./orchestration/Test-LabSite.ps1             # live: Proxmox, VMIDs, lab addresses
-./orchestration/Build-LabTemplate.ps1 -Template windows_server_2022   # WIN2022-TEMPLATE, about an hour
-./orchestration/Build-LabTemplate.ps1 -Template windows_11            # WIN11-TEMPLATE, about an hour
-git -C site add instances.yaml; git -C site commit -m "Templates"
-./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly
-./orchestration/Invoke-LabPhase.ps1 -Phase 1 # two DCs, about an hour
-git -C site add instances.yaml; git -C site commit -m "Phase 1"
-```
-
-**Borrowing templates** (`site.yaml templates.shared_from`): skip the two
-`Build-LabTemplate.ps1` lines and the "Templates" commit. `Test-LabSite.ps1` shows which
-of the owner lab's versions this site will clone, and fails if one is missing; new
-versions come from the owner's monthly builds, and your machines pick them up at their
-next rotation.
-
-Both templates now: neither needs the domain, and step 9 needs the Windows 11 one. Build
-them one after the other (they share the build slot), not at the same time. `-Template`
-takes any key under `templates:` in `lab.yaml`, so a template added later (Server Core,
-another edition) is built the same way.
+1. **Pre-flight.** In PowerShell 7, from `{{repo.path}}`:
+   ```powershell
+   ./orchestration/Test-LabInventory.ps1        # lab.yaml + site.yaml
+   ./orchestration/Test-LabSite.ps1             # live: Proxmox, VMIDs, lab addresses
+   ```
+   On a site that borrows templates, `Test-LabSite.ps1` shows which of the owner lab's
+   versions this site will clone, and fails if one is missing.
+2. **Build both templates (skip this if your site borrows templates).**
+   *Borrowing templates* (`site.yaml templates.shared_from`)? Skip to 7.3: the owner lab
+   builds them monthly, and your machines pick up new versions at their next rotation.
+   `Build-LabTemplate.ps1` refuses to run on such a site anyway. Otherwise:
+   ```powershell
+   ./orchestration/Build-LabTemplate.ps1 -Template windows_server_2022   # WIN2022-TEMPLATE, about an hour
+   ./orchestration/Build-LabTemplate.ps1 -Template windows_11            # WIN11-TEMPLATE, about an hour
+   git -C site add instances.yaml; git -C site commit -m "Templates"
+   ```
+   Both templates now: neither needs the domain, and step 9 needs the Windows 11 one.
+   Build them one after the other (they share the build slot), not at the same time.
+   `-Template` takes any key under `templates:` in `lab.yaml`, so a template added later
+   (Server Core, another edition) is built the same way.
+3. **Phase 1.** In PowerShell 7, from `{{repo.path}}`:
+   ```powershell
+   ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly
+   ./orchestration/Invoke-LabPhase.ps1 -Phase 1 # two DCs, about an hour
+   git -C site add instances.yaml; git -C site commit -m "Phase 1"
+   ```
 
 ## 8. Join {{mgmt00.name}} to the domain
 
