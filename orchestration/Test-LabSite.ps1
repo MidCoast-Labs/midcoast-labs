@@ -210,7 +210,7 @@ if (-not $v.Ok) {
             $cur = $null
             try { $cur = Get-LabSharedTemplate -Inventory $inv -Family $family -Token $token } catch { }
             if (-not $cur) {
-                Add-Finding 'Error' 'Template' "No site-neutral $family in VMIDs $($t.Value.shared_vmid_first)-$($t.Value.shared_vmid_last) on $node (the lab at vmid_base $from, templates.shared_from). Either that lab hasn't built one with 1.7 or later (Build-LabTemplate.ps1 tags them $(Get-LabNeutralTag); older ones only work for their own lab), or this site's access to them is missing: run the site kit's proxmox-setup.sh again."
+                Add-Finding 'Error' 'Template' "No site-neutral $family in VMIDs $($t.Value.shared_vmid_first)-$($t.Value.shared_vmid_last) on $node (the lab at vmid_base $from, templates.shared_from). Either that lab hasn't built one with 1.7 or later (Build-LabTemplate.ps1 tags them $(Get-LabNeutralTag); older ones only work for their own lab), or this site's access to them is missing: run the site kit's proxmox-setup.sh again. Or it names the wrong lab: check that templates.shared_from.vmid_base is the owner's; bash proxmox-setup.sh check on the node lists the owners it finds."
                 continue
             }
             Add-Finding 'Info' 'Template' "$family`: borrowing $($cur.name) (VMID $($cur.vmid))"

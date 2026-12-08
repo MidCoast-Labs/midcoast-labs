@@ -10,6 +10,7 @@ The scripts' comment-based help is the source of this page; `./tools/New-LabScri
 | `orchestration/Invoke-LabDcRotation.ps1` | Replaces a domain controller with a fresh one from the current WIN2022 template, in two stages with a checkpoint between them. | PowerShell 7 |
 | `orchestration/Invoke-LabMgmtRotation.ps1` | Replaces MGMT, the machine that runs the pipeline, with a fresh one built from WIN11-TEMPLATE. | PowerShell 7 |
 | `orchestration/Invoke-LabPhase.ps1` | Runs a deployment phase: inventory validation -> Terraform -> bootstrap -> validation. | PowerShell 7 |
+| `orchestration/Invoke-LabScheduledTemplateBuild.ps1` | The scheduled template build: on the third Thursday of every month (or the first run after it), builds every template family whose current version is older than that date. Run daily by the MidCoastLab-TemplateBuild task. | PowerShell 7 |
 | `orchestration/Reset-LabLedger.ps1` | Resets the ledger and Terraform state after a lab has been torn down, so the pipeline can build again from nothing (runbook, "Starting over"). | PowerShell 7 |
 | `orchestration/Test-LabInventory.ps1` | Inventory validation: syntax, schema and semantic rules, for the product design (lab.yaml), the site settings (site.yaml), and the resolved result. | PowerShell 7 |
 | `orchestration/Test-LabSite.ps1` | Live pre-flight check of the site: does this Proxmox and this network match site.yaml, and is everything the lab will claim actually free? | PowerShell 7 |
@@ -19,6 +20,7 @@ The scripts' comment-based help is the source of this page; `./tools/New-LabScri
 | `setup/mgmt/Install-MgmtTools.ps1` | Installs the MGMT toolchain on the hand-built MGMT-00 (runbook step 5). | elevated |
 | `setup/mgmt/Join-LabDomain.ps1` | Joins the hand-built MGMT-00 to the lab domain and applies everything a pipeline-built MGMT gets after its join (runbook step 8). | elevated, PowerShell 7 |
 | `setup/mgmt/Join-LabTailnet.ps1` | Puts the hand-built MGMT-00 on the site's tailnet the way every pipeline-built MGMT is (site.yaml tailscale.enabled), with the reusable key from the vault (runbook step 6). | elevated, PowerShell 7 |
+| `setup/mgmt/Register-LabTemplateSchedule.ps1` | Schedules the monthly template rebuild (third Thursday of every month) on the template owner's MGMT: saves the vault's master password for this account and registers the MidCoastLab-TemplateBuild task. Run once, by a host admin. | elevated, PowerShell 7 |
 | `setup/proxmox/proxmox-setup.sh` | one-time Proxmox setup for a MidCoast Lab site. | node, root |
 | `setup/proxmox/proxmox-teardown.sh` | removes a MidCoast Lab site from Proxmox, so it can be built again from scratch. | node, root |
 | `tools/Get-LabDiagnostics.ps1` | Writes a diagnostics report that is safe to paste into a public issue: versions, inventory findings, the ledger's shape and a run log's tail, with the site's own values replaced by placeholders. | PowerShell 7 |
@@ -60,8 +62,11 @@ were built from and Proxmox can't delete a template that has linked clones.
 New VMs clone the current version; existing VMs keep theirs until they are
 replaced. A failed build changes nothing.
 
-Run monthly, or after critical security updates. Build one template at a
-time: every template family shares the Packer build slot on MGMT.
+Runs on the third Thursday of every month, automatically, once a host admin
+has registered the schedule (setup/mgmt/Register-LabTemplateSchedule.ps1,
+which runs Invoke-LabScheduledTemplateBuild.ps1); run it by hand for a new
+site and after critical security updates. Build one template at a time:
+every template family shares the Packer build slot on MGMT.
 
 | Parameter | Required | Default | Meaning |
 |---|---|---|---|
@@ -220,6 +225,43 @@ Phases 2 and 3 are not implemented yet.
 ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -Retry
 ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -PlanOnly
 ./orchestration/Invoke-LabPhase.ps1 -Phase 1 -Yes
+```
+
+### `orchestration/Invoke-LabScheduledTemplateBuild.ps1`
+
+The scheduled template build: on the third Thursday of every month (or the first run after it), builds every template family whose current version is older than that date. Run daily by the MidCoastLab-TemplateBuild task.
+
+Runs: PowerShell 7.
+
+Registered once on the template owner's MGMT by a host admin, with
+setup/mgmt/Register-LabTemplateSchedule.ps1; it runs every day and decides
+for itself whether to build:
+1. Refuses on a site that borrows its templates (templates.shared_from),
+   like Build-LabTemplate.ps1.
+2. For each key under templates: in lab.yaml, builds only if today is on or
+   after this month's third Thursday and the family's current version in the
+   ledger is older than that date (Test-LabTemplateBuildDue). So a day MGMT was
+   off is caught up at the next run, and a version built by hand on or after
+   the date counts as this month's. Nothing due: it ends here.
+3. Unlocks the vault with the master password Register-LabTemplateSchedule.ps1
+   saved for this account, so nothing asks for it.
+4. Runs Build-LabTemplate.ps1 for each family that is due, one after the
+   other (they share the Packer build slot); a family that fails doesn't stop
+   the next.
+5. Commits instances.yaml in the site repo, and pushes it if the repo has a
+   remote.
+6. Appends one line to C:\ProgramData\MidCoastLab\Logs\Orchestration\template-schedule.log,
+   and exits 1 if anything failed, so Task Scheduler's "Last Run Result"
+   shows it. Each build also writes its own transcript there
+   (template-<key>-<time>.txt).
+
+Builds by hand (Build-LabTemplate.ps1) after critical security updates go
+on as before. Don't run a pipeline script by hand while a scheduled build is
+running: both write the ledger.
+
+```powershell
+Start-ScheduledTask -TaskName MidCoastLab-TemplateBuild   # run the task now (it builds only what is due)
+Get-ScheduledTaskInfo -TaskName MidCoastLab-TemplateBuild | Format-List LastRunTime, LastTaskResult, NextRunTime
 ```
 
 ### `orchestration/Reset-LabLedger.ps1`
@@ -494,6 +536,49 @@ device drops off the tailnet when it's offline and can't rejoin.
 ./setup/mgmt/Join-LabTailnet.ps1      # elevated PowerShell 7
 ```
 
+### `setup/mgmt/Register-LabTemplateSchedule.ps1`
+
+Schedules the monthly template rebuild (third Thursday of every month) on the template owner's MGMT: saves the vault's master password for this account and registers the MidCoastLab-TemplateBuild task. Run once, by a host admin.
+
+Runs: elevated, PowerShell 7.
+
+Run it on the MGMT of the lab that owns the node's templates (a template
+site, or until there is one the lab other labs borrow from), in an elevated
+PowerShell 7, signed in as the account the task should run as. After an MGMT
+rotation, run it again on the new MGMT.
+1. Refuses on a site that borrows its templates (templates.shared_from).
+2. Asks for the vault's KeePass master password and checks that it unlocks
+   the vault.
+3. Saves it DPAPI-protected for this account (Export-Clixml) in
+   C:\ProgramData\MidCoastLab\TemplateSchedule, a folder only this account
+   and SYSTEM can read. Anyone who can run as this account, or as an
+   administrator on this MGMT, can read the whole vault with it: that is the
+   price of a build with no one there to type the password.
+4. Asks for this account's Windows password (Task Scheduler needs it to run
+   the task when no one is signed in) and registers MidCoastLab-TemplateBuild:
+   daily at -At, catching up a missed start (StartWhenAvailable), never two at
+   once, stopped after 8 hours, running
+   orchestration/Invoke-LabScheduledTemplateBuild.ps1 in PowerShell 7 as this
+   account, not elevated. That script builds only what is due.
+
+Run it again after changing the vault's master password or this account's
+Windows password. -Unregister removes the task and the saved password.
+
+Check the last result:
+  Get-ScheduledTaskInfo -TaskName MidCoastLab-TemplateBuild   (LastTaskResult 0 = OK)
+  C:\ProgramData\MidCoastLab\Logs\Orchestration\template-schedule.log (one line per run)
+
+| Parameter | Required | Default | Meaning |
+|---|---|---|---|
+| `-At <string>` |  | `'02:00'` | Time of day (local, HH:mm) the task runs every day. Default 02:00. |
+| `-Unregister` |  |  | Remove the task and the saved master password instead. |
+
+```powershell
+./setup/mgmt/Register-LabTemplateSchedule.ps1                # elevated PowerShell 7; daily check at 02:00
+./setup/mgmt/Register-LabTemplateSchedule.ps1 -At 23:30
+./setup/mgmt/Register-LabTemplateSchedule.ps1 -Unregister
+```
+
 ## Setup: the Proxmox node
 
 On the lab's Proxmox node, as root. Run the site kit's copy of `proxmox-setup.sh` (it carries your values); `proxmox-teardown.sh` runs as it is.
@@ -515,8 +600,11 @@ authoritative collision check):
     pool and user aren't another site's
   - the ISOs are uploaded (Windows 11 + VirtIO are required for MGMT-00)
   - templates (1.7): a site that borrows them (site.yaml templates.shared_from) needs
-    the owner's site-neutral versions on this node, on its template storage; a site
-    that builds its own is told when another lab here already has some it could use
+    the owner's site-neutral versions on this node, on its template storage (when
+    they're missing, it names the labs on the node that have them, and the line to
+    write); a site that builds its own is told, as a warning until it has templates
+    of its own, which other labs here have site-neutral ones it could borrow, which
+    family is missing, and which templates need a rebuild before they can be shared
 Setup:
   - pool, least-privilege role, terraform-prov@pve user, API tokens
     (secrets printed ONCE: put them in KeePass), ACLs; when borrowing templates,

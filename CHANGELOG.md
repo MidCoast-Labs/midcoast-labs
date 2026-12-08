@@ -18,6 +18,62 @@ Two numbers, in `inventory/lab.yaml`:
 Every release section starts with what it needs: *nothing*, *rebuild templates*, *rotate
 DCs / MGMT*, or *site.yaml change*. Details and reasons: [docs/decisions.md](docs/decisions.md).
 
+## LAB-261208-00 (compatibility 1.8): templates rebuild themselves on the third Thursday, and shared templates are easier to set up
+
+Needs: nothing (`git pull`). To get the new pre-flight report and runbook step 10,
+re-generate the site kit (`./setup/New-LabSiteKit.ps1`). To schedule the rebuild, a host
+admin runs `./setup/mgmt/Register-LabTemplateSchedule.ps1` once on the MGMT of the lab
+that builds the node's templates (runbook step 10).
+
+Added (issue [GH#37](https://github.com/MidCoast-Labs/midcoast-labs/issues/37)):
+- **A scheduled rebuild, on the third Thursday of every month.** Templates were to be
+  rebuilt "monthly", and nothing did it. `orchestration/Invoke-LabScheduledTemplateBuild.ps1`
+  runs daily from the task `MidCoastLab-TemplateBuild` and builds a family when today is
+  on or after this month's third Thursday and the family's current version is older than
+  that date. A day the MGMT was off is caught up at its next run; a version built by hand
+  on or after the date counts as this month's. It builds the families one after the other
+  (one failing doesn't stop the next), commits `instances.yaml` in the site repo and
+  pushes it if there is a remote, writes one line per run to
+  `C:\ProgramData\MidCoastLab\Logs\Orchestration\template-schedule.log`, and exits
+  non-zero when anything failed, so Task Scheduler's "Last Run Result" shows it. It
+  refuses on a site that borrows its templates. The third Thursday is always 2 or 9 days
+  after Patch Tuesday.
+- **`setup/mgmt/Register-LabTemplateSchedule.ps1`** (`-At`, default 02:00; `-Unregister`)
+  sets it up: it checks the vault's master password and saves it DPAPI-protected for the
+  account that runs the task, in a folder only that account and SYSTEM can read, and
+  registers the task to run as that account whether or not anyone is signed in.
+  **Security:** anyone who can run as that account, or as an administrator on that MGMT,
+  can now read the whole vault. The maintainers accepted this; a template site, whose
+  vault holds little, is the better place for the schedule. `Unlock-LabVault` takes
+  `-Password` for it.
+- **A node template site is the recommended owner of a node's templates**
+  (`docs/decisions.md`): an ordinary site that only builds templates, set up once by a
+  host admin, never running Phase 1; every lab on the node borrows from it.
+  `NEW-SITE.md` and `site.template.yaml` say to ask a host admin for its `vmid_base`.
+
+Changed:
+- **`proxmox-setup.sh check` on a site that builds its own templates** now prints other
+  labs' templates as warnings while this site has none of its own yet (notes after that).
+  A lab with only some families site-neutral is told which family is missing and how to
+  fix it (that lab builds it, then this site sets `shared_from`), instead of "Not every
+  family, so this site still builds its own". Templates that aren't site-neutral are
+  listed too, with family, VMID and owner, as needing a rebuild with 1.7 or later before
+  they can be shared.
+- **On a site that borrows**, when a family is missing from the `shared_from` lab's range,
+  the check now looks at the whole node, names the labs that have site-neutral versions
+  (from each template's `vmid_base` description), and prints the exact `shared_from` line
+  when one lab has every family. `Test-LabSite.ps1`'s error says to check that
+  `templates.shared_from.vmid_base` is the owner's.
+- **A site that switched to borrowing cleans up its own old templates.**
+  `Remove-LabUnusedTemplates` (run by every rotation) treats this site's own ledger
+  versions as superseded when `templates.shared_from` is set: each is deleted, and dropped
+  from the ledger, once no instance pins it. Before, they stayed `current` forever, since
+  `Build-LabTemplate.ps1` (the only thing that supersedes a version) refuses on a borrower.
+  The tag and name checks still apply, and Proxmox still refuses a version with linked
+  clones.
+- `Build-LabTemplate.ps1`'s help, `docs/architecture.md` and the README: "third Thursday
+  of every month, automatically; by hand after critical security updates".
+
 ## LAB-261204-04 (compatibility 1.8): a guest session that drops during bootstrap no longer stops a rotation
 
 Needs: nothing (`git pull`). It takes effect on the next run that follows a guest's

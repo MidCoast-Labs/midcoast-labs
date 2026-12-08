@@ -66,7 +66,8 @@ works, with a warning to move them: see the CHANGELOG.)
 
 **3. Run.** Every machine checks itself when it's built and writes a validation report
 (see the reference section). The evaluation editions keep the lab moving:
-- **Rebuild the templates monthly**, or after important updates. Existing machines keep
+- **Rebuild the templates monthly**: automatically on the third Thursday once the
+  schedule is registered (runbook step 10), and by hand after important updates. Existing machines keep
   the version they were built from; the next replacement gets the new one.
 - **Replace MGMT about every two months** (Windows 11's 90 days):
   [docs/replace-mgmt.md](docs/replace-mgmt.md).
@@ -175,8 +176,9 @@ The figures are per lab, on one node. Proxmox clustering isn't required.
 built the same way) builds a new **version** (`WIN2022-TEMPLATE-<YYMMDD>-<NN>`) at the
 next free VMID of the template's range and makes it current. Existing VMs stay linked clones of the version they were built from; the next
 VM of that role (a rotation) gets the new one. A superseded version is deleted
-automatically once no VM uses it. Rebuild monthly, or after critical updates, and commit
-the ledger afterwards (`git -C site add instances.yaml; git -C site commit`; the ledger lists the versions).
+automatically once no VM uses it. The scheduled build (`setup/mgmt/Register-LabTemplateSchedule.ps1`)
+does this on the third Thursday of every month and commits the ledger itself; after a build by
+hand (after critical updates), commit the ledger (`git -C site add instances.yaml; git -C site commit`; the ledger lists the versions).
 
 ## Reference: validation IDs
 

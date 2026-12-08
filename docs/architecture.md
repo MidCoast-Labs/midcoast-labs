@@ -1059,10 +1059,12 @@ S3 Compatible Storage
 Templates are rebuilt:
 
 ```text
-Monthly
+Third Thursday of every month, automatically
 ```
 
-or after critical security updates.
+(`MidCoastLab-TemplateBuild` on the owner's MGMT, registered with
+`setup/mgmt/Register-LabTemplateSchedule.ps1`), and by hand after critical security
+updates.
 
 This keeps deployments aligned with modern patch levels.
 

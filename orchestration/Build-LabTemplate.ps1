@@ -18,8 +18,11 @@
     New VMs clone the current version; existing VMs keep theirs until they are
     replaced. A failed build changes nothing.
 
-    Run monthly, or after critical security updates. Build one template at a
-    time: every template family shares the Packer build slot on MGMT.
+    Runs on the third Thursday of every month, automatically, once a host admin
+    has registered the schedule (setup/mgmt/Register-LabTemplateSchedule.ps1,
+    which runs Invoke-LabScheduledTemplateBuild.ps1); run it by hand for a new
+    site and after critical security updates. Build one template at a time:
+    every template family shares the Packer build slot on MGMT.
 
 .PARAMETER Template
     The template to build: a key under templates: in lab.yaml
