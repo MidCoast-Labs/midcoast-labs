@@ -17,8 +17,11 @@
 #     pool and user aren't another site's
 #   - the ISOs are uploaded (Windows 11 + VirtIO are required for MGMT-00)
 #   - templates (1.7): a site that borrows them (site.yaml templates.shared_from) needs
-#     the owner's site-neutral versions on this node, on its template storage; a site
-#     that builds its own is told when another lab here already has some it could use
+#     the owner's site-neutral versions on this node, on its template storage (when
+#     they're missing, it names the labs on the node that have them, and the line to
+#     write); a site that builds its own is told, as a warning until it has templates
+#     of its own, which other labs here have site-neutral ones it could borrow, which
+#     family is missing, and which templates need a rebuild before they can be shared
 # Setup:
 #   - pool, least-privilege role, terraform-prov@pve user, API tokens
 #     (secrets printed ONCE: put them in KeePass), ACLs; when borrowing templates,
@@ -218,20 +221,41 @@ def tags(v): return [t for t in re.split(r"[;,\s]+", str(v.get("tags", ""))) if 
 def config(vid):
     r = subprocess.run(["pvesh", "get", f"/nodes/{node}/qemu/{vid}/config", "--output-format", "json"], capture_output=True, text=True)
     return json.loads(r.stdout) if r.returncode == 0 else {}
-neutral = [v for v in vms if int(v.get("template", 0)) == 1 and v.get("node") == node
-           and "template" in tags(v) and "site-neutral" in tags(v)]
 def family_of(v):
     for f in fams:
         if re.fullmatch(re.escape(f) + r"-\d{6}-\d{2}", v.get("name", "")): return f
+# Every lab template on this node, with its family; whether it can be shared (site-neutral).
+templates = [v for v in vms if int(v.get("template", 0)) == 1 and v.get("node") == node
+             and "template" in tags(v) and family_of(v)]
+neutral = [v for v in templates if "site-neutral" in tags(v)]
+owners = {}
+def owner_of(v):  # the building lab's vmid_base, from the description Build-LabTemplate.ps1 writes; None if it has none
+    vid = int(v["vmid"])
+    if vid not in owners:
+        m = re.search(r"vmid_base (\d+)", str(config(vid).get("description", "")))
+        owners[vid] = int(m.group(1)) if m else None
+    return owners[vid]
+def line(owner):
+    return f"'templates: {{ shared_from: {{ vmid_base: {owner} }} }}'"
+def by_owner(vs):  # {owner: {family: [templates]}}, other labs only
+    labs = {}
+    for v in vs:
+        if base <= int(v["vmid"]) <= base + 149: continue
+        labs.setdefault(owner_of(v), {}).setdefault(family_of(v), []).append(v)
+    return sorted(labs.items(), key=lambda kv: (kv[0] is None, kv[0] or 0))
+def lab_name(owner):
+    return f"the lab at vmid_base {owner}" if owner is not None else "a lab that doesn't say its vmid_base (built before 1.7)"
 out = []
 if shared:
     sb = int(shared)
+    missing = []
     for f, (first, last) in fams.items():
         mine = sorted((v for v in neutral if family_of(v) == f and sb + first <= int(v["vmid"]) <= sb + last),
                       key=lambda v: v["name"], reverse=True)
         if not mine:
             out.append(f"ERROR|no site-neutral {f} in VMIDs {sb + first}-{sb + last} on {node} (the lab at vmid_base {sb}, "
                        f"templates.shared_from). Build one there with 1.7 or later; older versions only work for their own lab.")
+            missing.append(f)
             continue
         cur = mine[0]
         out.append(f"OK|{f}: borrowing {cur['name']} (VMID {cur['vmid']}, pool {cur.get('pool', '-')})")
@@ -239,26 +263,45 @@ if shared:
         if os.environ["CLONE_MODE"] == "linked" and store and store != os.environ["TEMPLATE_STORAGE"]:
             out.append(f"ERROR|{cur['name']} is on storage '{store}', and linked clones live on their template's storage: "
                        f"set proxmox.storage.templates to '{store}' in site.yaml (or clone_mode: full) and regenerate the kit.")
+    if missing:
+        # Perhaps shared_from names the wrong lab: who on this node has site-neutral versions?
+        found = [(o, byfam) for o, byfam in by_owner(neutral) if o != sb]
+        for o, byfam in found:
+            names = ", ".join(sorted(v["name"] for f in missing for v in byfam.get(f, [])))
+            if names:
+                out.append(f"FIX|{lab_name(o)} has site-neutral {names} on {node}.")
+        full = [o for o, byfam in found if o is not None and all(f in byfam for f in fams)]
+        if len(full) == 1:
+            out.append(f"FIX|{lab_name(full[0])} has every family: if that's the owner, set {line(full[0])} in site.yaml "
+                       f"(not vmid_base {sb}), regenerate the kit and run this again.")
+        elif full:
+            out.append(f"FIX|the labs at vmid_base {', '.join(str(o) for o in full)} each have every family: set "
+                       f"templates.shared_from.vmid_base to the one this site should borrow from (ask a host admin), "
+                       f"regenerate the kit and run this again.")
+        elif not found:
+            out.append(f"FIX|no other lab on {node} has site-neutral versions of {', '.join(missing)} either.")
 else:
-    labs = {}
-    for v in neutral:
-        f = family_of(v)
-        vid = int(v["vmid"])
-        if not f or base <= vid <= base + 149: continue
-        m = re.search(r"vmid_base (\d+)", str(config(vid).get("description", "")))
-        owner = int(m.group(1)) if m else None
-        labs.setdefault(owner, {}).setdefault(f, []).append(v)
-    for owner, byfam in sorted(labs.items(), key=lambda kv: (kv[0] is None, kv[0] or 0)):
+    # Shown as warnings while this site has no templates of its own yet: the moment to decide.
+    level = "INFO" if any(base <= int(v["vmid"]) <= base + 149 for v in templates) else "WARN"
+    for owner, byfam in by_owner(neutral):
         names = ", ".join(sorted(v["name"] for vs in byfam.values() for v in vs))
         pools = ", ".join(sorted({str(v.get("pool", "-")) for vs in byfam.values() for v in vs}))
-        complete = all(f in byfam for f in fams)
+        lack = [f for f in fams if f not in byfam]
         if owner is None:
-            out.append(f"INFO|site-neutral templates already on {node} (pool {pools}): {names}.")
+            out.append(f"{level}|site-neutral templates already on {node} (pool {pools}): {names}.")
+        elif not lack:
+            out.append(f"{level}|the lab at vmid_base {owner} (pool {pools}) already has site-neutral templates on {node}: {names}. "
+                       f"This site could borrow them instead of building its own: in site.yaml set {line(owner)}, "
+                       f"regenerate the kit and run this again.")
         else:
-            out.append(f"INFO|the lab at vmid_base {owner} (pool {pools}) already has site-neutral templates on {node}: {names}." +
-                       (f" This site could borrow them instead of building its own: in site.yaml set "
-                        f"'templates: {{ shared_from: {{ vmid_base: {owner} }} }}', regenerate the kit and run this again."
-                        if complete else " Not every family, so this site still builds its own."))
+            out.append(f"{level}|the lab at vmid_base {owner} (pool {pools}) has site-neutral templates on {node}: {names}, "
+                       f"but no site-neutral {', '.join(lack)}. To borrow instead of building, that lab builds "
+                       f"{', '.join(lack)} first (Build-LabTemplate.ps1, 1.7 or later); then set {line(owner)} in site.yaml, "
+                       f"regenerate the kit and run this again. Until then this site builds its own.")
+    for owner, byfam in by_owner([v for v in templates if "site-neutral" not in tags(v)]):
+        items = "; ".join(f"{f} {v['name']} (VMID {v['vmid']})" for f, vs in sorted(byfam.items()) for v in sorted(vs, key=lambda v: v["name"]))
+        out.append(f"{level}|{lab_name(owner)} has templates on {node} that aren't site-neutral, so no other lab can borrow them: "
+                   f"{items}. They need a rebuild with 1.7 or later (Build-LabTemplate.ps1 on that lab) before they can be shared.")
 print("\n".join(out))
 PY
 )" || { fail "couldn't list the cluster's templates (pvesh)."; TEMPLATE_REPORT=""; }
@@ -266,6 +309,8 @@ while IFS='|' read -r level msg; do
   case "$level" in
     ERROR) fail "$msg" ;;
     OK)    echo "  $msg" ;;
+    WARN)  warn "$msg" ;;
+    FIX)   echo "    fix: $msg" ;;
     INFO)  echo "  note: $msg" ;;
   esac
 done <<< "$TEMPLATE_REPORT"

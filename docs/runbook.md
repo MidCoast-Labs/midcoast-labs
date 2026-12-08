@@ -232,7 +232,7 @@ after a while). To unlock it ahead of time: `Unlock-SecretVault -Name {{vault.na
    versions this site will clone, and fails if one is missing.
 2. **Build both templates (skip this if your site borrows templates).**
    *Borrowing templates* (`site.yaml templates.shared_from`)? Skip to 7.3: the owner lab
-   builds them monthly, and your machines pick up new versions at their next rotation.
+   builds them every month, and your machines pick up new versions at their next rotation.
    `Build-LabTemplate.ps1` refuses to run on such a site anyway. Otherwise:
    ```powershell
    ./orchestration/Build-LabTemplate.ps1 -Template windows_server_2022   # WIN2022-TEMPLATE, about an hour
@@ -335,6 +335,40 @@ Terraform state and the vault, and then retires {{mgmt00.name}}. About an hour.
 From here on, MGMT is replaced only by `Invoke-LabMgmtRotation.ps1` and DCs by
 `Invoke-LabDcRotation.ps1` (the repo's `docs/replace-mgmt.md` and `docs/replace-dc.md`);
 every script and its switches are listed in `docs/scripts.md`.
+
+## 10. Schedule the monthly template rebuild (template owners only)
+
+Skip this if your site borrows templates (`templates.shared_from`): the owner rebuilds
+them. On the site that builds them (a node's template site, which stops after step 7.2,
+or a lab that other labs borrow from), a host admin registers the rebuild once, on the
+active MGMT, signed in as the account that runs the pipeline, in an **elevated
+PowerShell 7**:
+
+```powershell
+cd {{repo.path}}
+./setup/mgmt/Register-LabTemplateSchedule.ps1          # daily check at 02:00; -At 23:30 for another time
+```
+
+It asks for the vault's master password (and checks it), saves it for this account only,
+then asks for this account's Windows password and registers the task
+`MidCoastLab-TemplateBuild`. Every day it checks, and on the third Thursday of the month
+(or the first day after it that the MGMT is on) it builds both templates, one after the
+other, and commits and pushes the ledger. The master password is then readable by this
+account and by administrators on this MGMT; that is what makes a build with no one there
+possible. Keep the MGMT running.
+
+To see how it went:
+
+```powershell
+Get-ScheduledTaskInfo -TaskName MidCoastLab-TemplateBuild | Format-List LastRunTime, LastTaskResult, NextRunTime   # LastTaskResult 0 = OK
+Get-Content C:\ProgramData\MidCoastLab\Logs\Orchestration\template-schedule.log -Tail 5                         # one line per run
+```
+
+A failed build has its transcript next to it (`template-<key>-<time>.txt`); the next day's
+run tries again. Run the script again after changing the vault's master password or this
+account's Windows password, and on the new MGMT after an MGMT rotation; `-Unregister`
+removes the task and the saved password. Builds by hand after critical security updates
+work as before (step 7.2).
 
 ## Starting over
 

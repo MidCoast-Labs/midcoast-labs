@@ -679,9 +679,54 @@ every lab, so it lists other labs' site-neutral templates on the node and prints
 `shared_from` line that would use them. `Test-LabSite.ps1` (the lab's token sees only its
 own pool) warns a building site that has no template yet and points to that check.
 
-**Not done (issue #25, part C):** a template-only "factory" site that owns the templates so
-that no lab's teardown can threaten them. Any lab can be the owner today; a factory is
-the same thing without servers, and can follow if owners turn out to churn.
+**The recommended owner is a node template site** (issue #25 part C, settled in GitHub
+issue 37). Any lab can be the owner, but then the templates belong to one user's lab, and
+that lab's teardown or rebuild threatens every borrower's. A template site is an ordinary
+site that only builds templates: a host admin sets it up once, with its own `site.yaml`,
+site kit, MGMT-00 and vault, runs pre-flight and `Build-LabTemplate.ps1` (runbook step 7.1
+and 7.2) and never Phase 1. Every lab on the node sets `templates.shared_from.vmid_base`
+to the template site's `vmid_base` (`NEW-SITE.md`, `site.template.yaml`). The scheduled
+rebuild (below) runs on its MGMT-00, whose vault then holds little beyond its two
+Proxmox tokens and the template Administrator password.
+
+**Moving an existing owner to borrowing.** Until a template site exists, a lab that
+already owns templates stays the owner. Once one does, the owner becomes a borrower like
+any other: set `templates.shared_from.vmid_base` to the template site's, regenerate the
+kit, run its `proxmox-setup.sh` (the clone grants) and `Initialize-LabVault.ps1` (the
+template site's Administrator password), and unregister its scheduled build
+(`Register-LabTemplateSchedule.ps1 -Unregister`). Its machines keep their pins and move
+to the template site's versions at their next rotation. Its own versions stay in its
+ledger as `current`, and nothing would ever supersede them (`Build-LabTemplate.ps1`
+refuses on a borrower), so `Remove-LabUnusedTemplates` treats every own version of a
+borrowing site as superseded: each is deleted, and dropped from the ledger, at the first
+rotation after no instance pins it. Its tag and name are still checked first, and
+Proxmox still refuses one that another lab's linked clones use (that lab borrowed from
+the old owner; it keeps the version until it rotates, as before). Other labs that
+borrowed from the old owner change their `shared_from` the same way.
+
+**Scheduled rebuild: the third Thursday of every month (LAB-261208-00).** "Monthly"
+depended on someone remembering. The owner's MGMT now runs
+`Invoke-LabScheduledTemplateBuild.ps1` daily from a task (`MidCoastLab-TemplateBuild`,
+registered once by a host admin with `setup/mgmt/Register-LabTemplateSchedule.ps1`). It
+builds a family when today is on or after this month's third Thursday and the family's
+`current` version is older than that date, so a day MGMT was off is caught up at the next
+run instead of losing a month, and a version built on or after that date counts as this
+month's. The third Thursday is always 2 or 9 days after Patch Tuesday, so each build
+picks up the month's updates. Builds by hand after critical security updates go on as
+before.
+
+- *Why daily and not `schtasks /SC MONTHLY /MO THIRD /D THU`:* that runs once on the day,
+  and a month is lost when MGMT is off then.
+- *The vault's master password is saved on the owner's MGMT* (accepted by the
+  maintainers in GitHub issue 37): DPAPI-protected for the account that runs the task
+  (`Export-Clixml`), in a folder only that account and SYSTEM can read. Anyone who can run
+  as that account, or as an administrator on that MGMT, can read the whole vault: one more
+  reason to run the schedule on a template site, whose vault holds little. A KeePass key
+  file instead would be the same exposure plus re-registering the vault; a cron job on the
+  node would only be a trigger, since Packer and the vault live on MGMT.
+- *Failures* show in Task Scheduler's "Last Run Result" (the script exits non-zero) and in
+  one line per run in `C:\ProgramData\MidCoastLab\Logs\Orchestration\template-schedule.log`.
+  No notification yet.
 
 ## The site folder: a site's files outside the product (LAB-261128-00)
 

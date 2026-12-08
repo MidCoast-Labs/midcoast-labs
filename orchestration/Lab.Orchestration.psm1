@@ -259,7 +259,11 @@ function Remove-LabUnusedTemplates {
     # Deletes superseded template versions that no instance in the ledger was
     # cloned from, and drops them from the ledger. Proxmox itself refuses to
     # delete a template that still has linked clones; that is reported and the
-    # version is kept. Never touches the current version of a family.
+    # version is kept. Never touches the current version of a family, except on a
+    # site that borrows its templates (templates.shared_from): it builds none and
+    # clones none of its own, so its own versions (from before it switched) all
+    # count as superseded, and go once no instance pins them. Nothing else would
+    # ever mark them superseded: Build-LabTemplate refuses to run there.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] $Inventory,
@@ -270,9 +274,11 @@ function Remove-LabUnusedTemplates {
     $templates = @(Get-LabTemplateVersions -Path $path)
     $inUse     = @($instances | Where-Object { $_.template_vmid } | ForEach-Object { [int] $_.template_vmid })
     $node      = $Inventory.proxmox.node
+    $borrowing = $null -ne $Inventory.proxmox.templates_from
     $keep      = [System.Collections.Generic.List[object]]::new()
     foreach ($t in $templates) {
-        if ($t.state -ne 'superseded' -or $inUse -contains [int] $t.vmid) { $keep.Add($t); continue }
+        $superseded = $t.state -eq 'superseded' -or ($borrowing -and $t.state -eq 'current')
+        if (-not $superseded -or $inUse -contains [int] $t.vmid) { $keep.Add($t); continue }
         $vm = Test-LabPveVm -Inventory $Inventory -Token $Token -VmId ([int] $t.vmid)
         if (-not $vm) { Write-Host "Template $($t.name) (VMID $($t.vmid)) is already gone; dropping it from the ledger."; continue }
         $tags = @(([string] $vm.tags) -split '[;,\s]+')
@@ -289,6 +295,48 @@ function Remove-LabUnusedTemplates {
         }
     }
     if ($keep.Count -ne $templates.Count) { Save-LabLedger -Instances $instances -Templates @($keep) }
+}
+
+# ── Scheduled template build (third Thursday of every month) ─────────────
+
+function Get-LabThirdThursday {
+    # The third Thursday of the month that $Date is in (time of day dropped).
+    # Always the 15th to the 21st, and 2 or 9 days after Patch Tuesday.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [datetime] $Date)
+    $first = [datetime]::new($Date.Year, $Date.Month, 1)
+    $toThursday = ([int] [DayOfWeek]::Thursday - [int] $first.DayOfWeek + 7) % 7
+    $first.AddDays($toThursday + 14)
+}
+
+function Test-LabTemplateBuildDue {
+    # Whether the scheduled build should build a family today: today is on or after
+    # this month's third Thursday, and the family's current version (its ledger
+    # build_date, yyMMdd) is older than that date, or there is none. A run missed
+    # on the day (MGMT off) is caught up at the next one; a version built on or
+    # after the date counts as this month's. Pure: no ledger, no Proxmox.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [datetime] $Today,
+        [AllowEmptyString()] [string] $CurrentBuildDate
+    )
+    $due = Get-LabThirdThursday -Date $Today
+    $result = { param($build, $why) [pscustomobject]@{ Build = $build; DueDate = $due; Reason = $why } }
+    if ($Today.Date -lt $due) { return (& $result $false "not before $($due.ToString('yyyy-MM-dd'))") }
+    if (-not $CurrentBuildDate) { return (& $result $true 'no current version') }
+    $built = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($CurrentBuildDate, 'yyMMdd', [cultureinfo]::InvariantCulture, 'None', [ref] $built)) {
+        return (& $result $true "current version's build date '$CurrentBuildDate' isn't yyMMdd")
+    }
+    if ($built -lt $due) { return (& $result $true "current version built $($built.ToString('yyyy-MM-dd')), before $($due.ToString('yyyy-MM-dd'))") }
+    & $result $false "current version built $($built.ToString('yyyy-MM-dd')), on or after $($due.ToString('yyyy-MM-dd'))"
+}
+
+function Get-LabSavedVaultPasswordPath {
+    # Where Register-LabTemplateSchedule.ps1 saves the vault's master password for the
+    # scheduled build: DPAPI-protected for the account that registered it (Export-Clixml),
+    # in a folder only that account and SYSTEM can read.
+    'C:\ProgramData\MidCoastLab\TemplateSchedule\vault-master-password.clixml'
 }
 
 function New-LabInstance {
@@ -370,12 +418,15 @@ function Unlock-LabVault {
     # Unlocks the KeePass vault for this session, asking for the master password.
     # Every pipeline script calls Get-LabSecretText, which calls this the first
     # time a read fails, so a new window never needs a separate Unlock-SecretVault.
+    # -Password: the scheduled template build passes the saved master password
+    # (Get-LabSavedVaultPasswordPath), so nothing asks.
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Inventory)
+    param([Parameter(Mandatory)] $Inventory, [securestring] $Password)
     $vault = $Inventory.secrets.vault
     if (-not (Get-SecretVault -Name $vault -ErrorAction SilentlyContinue)) {
         throw "Vault $vault isn't registered for this account. Run ./setup/mgmt/Initialize-LabVault.ps1 -DatabasePath $((Get-LabMgmtDefinition -Inventory $Inventory).handover.vault_path)"
     }
+    if ($Password) { Unlock-SecretVault -Name $vault -Password $Password; return }
     if (-not [Environment]::UserInteractive) { throw "Vault $vault is locked and this session can't prompt. Run  Unlock-SecretVault -Name $vault  first." }
     Unlock-SecretVault -Name $vault -Password (Read-Host "KeePass master password for vault $vault" -AsSecureString)
 }
@@ -1761,6 +1812,7 @@ function Write-LabReport {
 Export-ModuleMember -Function Get-LabRepoRoot, Get-LabInventoryPath, Get-LabSitePath, Get-LabResolvedPath,
     Get-LabResolvedInventory, Export-LabResolvedInventory, Get-LabLedgerPath, Get-LabPlatformVersion, Get-LabRelease,
     Save-LabLedger, Get-LabCurrentTemplate, New-LabTemplateVersion, Get-LabPwshMsiRelease, Remove-LabUnusedTemplates,
+    Get-LabThirdThursday, Test-LabTemplateBuildDue, Get-LabSavedVaultPasswordPath,
     Get-LabNeutralTag, Get-LabSharedTemplate, Get-LabTemplateHint, Get-LabTemplateCredentials,
     New-LabInstance, Set-LabInstanceState, Unlock-LabVault, Get-LabSecretText, Get-LabSecretCredential, Get-LabGitIdentity, Set-LabGitIdentity,
     Invoke-LabPveApi, Wait-LabPveTask, Test-LabPveVm, Invoke-LabTerraform, Connect-LabGuest, Wait-LabGuest,

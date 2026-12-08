@@ -95,6 +95,8 @@ isos:                               # on the iso_repository storage
 # on the same node, whose templates are site-neutral (built with 1.7 or later);
 # proxmox-setup.sh check lists them. Use that lab's template storage as yours, and keep
 # its local Administrator password in your vault (runbook step 6). Leave out to build.
+# If the node has a template site (a site that only builds templates), set shared_from
+# to its vmid_base; ask a host admin.
 # templates:
 #   shared_from:
 #     vmid_base: 3000               # the owner lab's proxmox.vmid_base
